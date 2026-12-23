@@ -1,0 +1,14 @@
+# local data and secrets: never commit
+data/
+logs/
+*.db
+*.sqlite*
+.env
+.env.*
+*.key
+*.pem
+secrets*
+# python
+.venv/
+__pycache__/
+.pytest_cache/
