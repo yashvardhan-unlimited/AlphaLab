@@ -1,30 +1,21 @@
-"""Data-quality checks. Each returns problems as (kind, detail) so the caller can log them."""
+"""Data-quality checks. Each returns problems as (kind, detail) so the caller can log them.
+`cal` is a calendar from calendars.py, so the same checks work for crypto (24/7) and NSE."""
 from datetime import date, datetime, timedelta
 
 import pandas as pd
 
-from alphalab.config import Config
-from alphalab.market_time import (HolidayListMissing, bar_end, expected_bar_starts, is_market_open,
-                                  is_trading_day, session_close, session_open)
 from alphalab.providers import PRICES
 
 
-def _in_session(cfg: Config, t: datetime, interval: str) -> bool:
-    try:
-        trading = is_trading_day(cfg, t.date())
-    except HolidayListMissing:  # old years in daily history: we only know weekends
-        trading = t.weekday() < 5
-    if not trading:
-        return False
-    if interval == "1d":
-        return True
-    return session_open(cfg, t.date()) <= t < session_close(cfg, t.date())
+def clean_bars(cal, df: pd.DataFrame, interval: str, now: datetime,
+               newest_may_be_partial: bool = False) -> tuple[pd.DataFrame, list]:
+    """Drop bars we must not store, and say why: duplicates, bars outside the regular session
+    (NSE only), impossible candles, filler days, and bars that are not finished yet.
 
-
-def clean_bars(cfg: Config, df: pd.DataFrame, interval: str, now: datetime) -> tuple[pd.DataFrame, list]:
-    """Drop bars we must not store, and say why:
-    duplicates, bars outside the regular session (weekends, holidays, Muhurat, pre-open),
-    impossible candles, and bars that are not finished yet."""
+    newest_may_be_partial: True for a DELAYED feed while the market is open (Yahoo/NSE): the newest
+    bar it sends may still be filling in even though its end time has passed. Binance is real-time,
+    so for crypto the end-time check alone is enough.
+    """
     issues = []
     dup = df.index.duplicated(keep="last")
     if dup.any():
@@ -32,7 +23,7 @@ def clean_bars(cfg: Config, df: pd.DataFrame, interval: str, now: datetime) -> t
         df = df[~dup]
     df = df.sort_index()
 
-    outside = [not _in_session(cfg, t, interval) for t in df.index]
+    outside = [not cal.in_session(t, interval) for t in df.index]
     if any(outside):
         bad = df.index[outside]
         issues.append(("outside_session", f"{len(bad)} bars outside regular session: "
@@ -47,7 +38,7 @@ def clean_bars(cfg: Config, df: pd.DataFrame, interval: str, now: datetime) -> t
         df = df[~broken]
 
     # Yahoo puts flat, zero-volume "filler" daily bars on some holidays (e.g. 2014-04-24, 2026-01-15).
-    # Real days always have high > low (also for the index, whose volume is always 0 on Yahoo).
+    # Real days always have high > low (also for the NSE index, whose volume is always 0 on Yahoo).
     if interval == "1d":
         filler = (df["volume"] == 0) & (df["high"] == df["low"])
         if filler.any():
@@ -55,37 +46,33 @@ def clean_bars(cfg: Config, df: pd.DataFrame, interval: str, now: datetime) -> t
                                      f"{[t.date().isoformat() for t in df.index[filler]][:10]}"))
             df = df[~filler]
 
-    # Unfinished bars: either the bar has not ended, or the market is open and this is the
-    # newest bar (with delayed data, Yahoo's newest bar can still be filling in).
-    done = pd.Series([bar_end(cfg, t, interval) <= now for t in df.index], index=df.index, dtype=bool)
-    if is_market_open(cfg, now) and len(df):
+    done = pd.Series([cal.bar_end(t, interval) <= now for t in df.index], index=df.index, dtype=bool)
+    if newest_may_be_partial and len(df):
         done.iloc[-1] = False
     return df[done.to_numpy()], issues
 
 
-def missing_bars(cfg: Config, have: pd.DatetimeIndex, interval: str, days: list[date]) -> dict[date, list]:
+def missing_bars(cal, have: pd.DatetimeIndex, interval: str, days: list[date]) -> dict[date, list]:
     """For each day, which expected bar starts are not in `have`."""
     have_set = set(have)
     out = {}
     for d in days:
-        gone = [t for t in expected_bar_starts(cfg, d, interval) if t not in have_set]
+        gone = [t for t in cal.expected_bar_starts(d, interval) if t not in have_set]
         if gone:
             out[d] = gone
     return out
 
 
-def calendar_days(cfg: Config, first: date, last: date) -> list[date]:
-    """Days in [first, last] that fall in years we have a holiday list for."""
-    n = (last - first).days + 1
-    return [d for d in (first + timedelta(i) for i in range(max(n, 0))) if d.year in cfg.holidays]
+def days_between(first: date, last: date) -> list[date]:
+    return [first + timedelta(i) for i in range(max((last - first).days + 1, 0))]
 
 
-def stale_symbols(cfg: Config, newest_end: dict[str, datetime | None], now: datetime) -> list[str]:
-    """Symbols whose newest bar is too old to trade on. Only meaningful while the market is open."""
-    if not is_market_open(cfg, now):
+def stale_symbols(newest: dict[str, datetime | None], now: datetime, max_age: timedelta,
+                  market_open: bool = True) -> list[str]:
+    """Symbols whose newest data is too old to trade on. Only meaningful while the market is open."""
+    if not market_open:
         return []
-    limit = now - timedelta(minutes=cfg.data.stale_after_minutes)
-    return sorted(s for s, t in newest_end.items() if t is None or t < limit)
+    return sorted(s for s, t in newest.items() if t is None or now - t > max_age)
 
 
 def split_jump_problems(daily_raw: pd.DataFrame, splits: list[tuple[date, float]]) -> list[str]:

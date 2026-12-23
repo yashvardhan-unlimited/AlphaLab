@@ -1,12 +1,20 @@
 # AlphaLab
 
-Paper-trading research lab for NSE stocks. **Virtual money only: no real orders, no broker trading credentials.**
+Paper-trading research lab. **Virtual money only: public market data, no exchange API keys,
+no accounts, no real orders.** Active market: crypto (Binance public data). NSE: paused.
 
 ```powershell
 python -m venv .venv
 .venv\Scripts\python -m pip install -r requirements.txt
-.venv\Scripts\python -m pytest                 # run tests
-.venv\Scripts\python scripts\update_data.py     # download data + quality report (run daily)
+.venv\Scripts\python -m pytest                          # run tests
+
+# crypto (active)
+.venv\Scripts\python -m alphalab.collect                # live collector, runs until Ctrl+C
+.venv\Scripts\python -m alphalab.collect --seconds 60   # short live check
+.venv\Scripts\python -m alphalab.collect --report       # what is stored
+
+# NSE (paused)
+.venv\Scripts\python scripts\nse_update_data.py
 ```
 
-Settings live in `config.yaml`. Data goes to `data/alphalab.db` (not in git).
+Settings live in `config.yaml`. Data goes to `data/` (not in git). Times are stored in UTC and shown in IST.

@@ -1,6 +1,6 @@
-"""Download/refresh market data into SQLite and print a quality report.
+"""NSE (PAUSED market): download/refresh Yahoo data into data/nse.db and print a quality report.
 
-Run:  .venv\\Scripts\\python scripts\\update_data.py
+Run:  .venv\\Scripts\\python scripts\\nse_update_data.py
 Safe to re-run any time; it only adds new bars. Run it at least every ~3 weeks
 (daily is better) so no 1-minute bars are lost: Yahoo keeps them for only ~30 days.
 """
@@ -14,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import pandas as pd
 
 from alphalab import quality, store
+from alphalab.calendars import NSECalendar
 from alphalab.config import load_config
 from alphalab.market_time import IST, bar_end, expected_bar_starts, is_market_open, now_ist
 from alphalab.providers import YFinanceProvider
@@ -22,16 +23,17 @@ INTERVALS = ["1d", "15m", "1m"]
 
 
 def main() -> None:
-    cfg = load_config()
+    cfg = load_config().nse
+    cal = NSECalendar(cfg)
     conn = store.connect(cfg.data.db_path)
-    store.check_universe(conn, cfg)
+    store.check_universe(conn, cfg.experiment, cfg.all_symbols)
     provider = YFinanceProvider(cfg)
     now = now_ist()
     delays = []
     print(f"Update started {now:%Y-%m-%d %H:%M:%S} IST, market {'OPEN' if is_market_open(cfg, now) else 'closed'}")
 
     for symbol in cfg.all_symbols:
-        fetched_at = now_ist().isoformat(timespec="seconds")
+        fetched_at = now_ist()
         try:
             store.save_actions(conn, symbol, provider.fetch_actions(symbol), fetched_at, provider.name)
         except Exception as e:  # without splits we cannot convert prices correctly -> skip symbol
@@ -39,10 +41,9 @@ def main() -> None:
             print(f"  {symbol}: FAILED to get corporate actions ({e!r}); skipped")
             continue
         for interval in INTERVALS:
-            last = conn.execute("SELECT MAX(ts) FROM bars WHERE symbol=? AND interval=?",
-                                (symbol, interval)).fetchone()[0]
+            last = store.last_bar_start(conn, symbol, interval)
             if last:  # re-fetch a little overlap to catch late revisions
-                start = datetime.fromisoformat(last) - timedelta(days=5 if interval == "1d" else 1)
+                start = last - timedelta(days=5 if interval == "1d" else 1)
             elif interval == "1d":
                 start = datetime.combine(cfg.data.daily_history_start, datetime.min.time(), IST)
             else:
@@ -55,28 +56,28 @@ def main() -> None:
                 continue
             if interval == "1m" and is_market_open(cfg, now) and len(df):
                 delays.append((now - bar_end(cfg, df.index[-1], "1m")).total_seconds() / 60)
-            df, issues = quality.clean_bars(cfg, df, interval, now)
+            df, issues = quality.clean_bars(cal, df, interval, now, newest_may_be_partial=is_market_open(cfg, now))
             for kind, detail in issues:
                 store.log_issue(conn, symbol, interval, kind, detail)
             res = store.save_bars(conn, symbol, interval, df, fetched_at, provider.name)
             print(f"  {symbol:<11} {interval:>3}: +{res['inserted']} new, {res['revised']} revised"
                   + (f", {len(issues)} issue(s)" if issues else ""))
 
-    report(cfg, conn, now, delays)
+    report(cfg, cal, conn, now, delays)
 
 
-def report(cfg, conn, now, delays) -> None:
+def report(cfg, cal, conn, now, delays) -> None:
     print("\n=== Quality report ===")
     rows, whole_day_gaps = [], {}
     newest_1m = {}
     for symbol in cfg.all_symbols:
         for interval in INTERVALS:
-            df = store.load_bars(conn, symbol, interval)
+            df = store.load_bars(conn, symbol, interval, tz=IST)
             if df.empty:
                 rows.append((symbol, interval, 0, "-", "-", "-"))
                 continue
-            days = quality.calendar_days(cfg, df.index[0].date(), now.date())
-            gaps = quality.missing_bars(cfg, df.index, interval, days)
+            days = [d for d in quality.days_between(df.index[0].date(), now.date()) if d.year in cfg.holidays]
+            gaps = quality.missing_bars(cal, df.index, interval, days)
             # bars that may simply not have arrived yet (data delay) are not "missing"
             cutoff = now - timedelta(minutes=cfg.data.stale_after_minutes)
             gaps = {d: [t for t in ts if bar_end(cfg, t, interval) <= cutoff] for d, ts in gaps.items()}
@@ -97,7 +98,7 @@ def report(cfg, conn, now, delays) -> None:
     any_split = False
     for symbol in cfg.stocks:
         splits = store.load_splits(conn, symbol)
-        daily = store.load_bars(conn, symbol, "1d")
+        daily = store.load_bars(conn, symbol, "1d", tz=IST)
         for ex, ratio in splits:
             if daily.empty or ex < daily.index[0].date():
                 continue
@@ -117,7 +118,8 @@ def report(cfg, conn, now, delays) -> None:
     if delays:
         print(f"\nMeasured Yahoo delay (now - end of newest 1m bar): median {statistics.median(delays):.1f} min, "
               f"max {max(delays):.1f} min over {len(delays)} symbols")
-        stale = quality.stale_symbols(cfg, newest_1m, now)
+        stale = quality.stale_symbols(newest_1m, now, timedelta(minutes=cfg.data.stale_after_minutes),
+                                      is_market_open(cfg, now))
         print("Stale symbols (would be skipped for trading):", stale or "none")
     else:
         print("\nDelay not measured: market is closed. Re-run between 09:15 and 15:30 IST on a trading day.")

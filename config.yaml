@@ -1,67 +1,83 @@
-# AlphaLab settings. All times are Asia/Kolkata (IST).
-# PAPER TRADING ONLY: no broker trading credentials ever go in this file.
+# AlphaLab settings.
+# PAPER TRADING ONLY: public market data. No exchange API keys, accounts or broker credentials ever go here.
+# Times are stored in UTC and shown in IST.
 
-# Changing `stocks` or `index` while keeping the same experiment name is refused,
-# so the stock list stays frozen during an experiment. Rename the experiment to change it.
-experiment: alphalab-v1
-
-stocks: [RELIANCE, HDFCBANK, ICICIBANK, INFY, TCS, BHARTIARTL, ITC, LT, SBIN, AXISBANK,
-         KOTAKBANK, HINDUNILVR, BAJFINANCE, M&M, SUNPHARMA, MARUTI, NTPC, TITAN, ULTRACEMCO, HCLTECH]
-index: NIFTY50
-
-data:
+# ===================== CRYPTO (active market) =====================
+crypto:
+  # Changing `symbols` while keeping the same experiment name is refused (list frozen per experiment).
+  experiment: crypto-v1
+  symbols: [BTCUSDT, ETHUSDT, SOLUSDT, BNBUSDT, XRPUSDT]
   db_path: data/alphalab.db
-  daily_history_start: 2010-01-01
-  # A symbol is "stale" (no trading on it) when its newest 1-min bar ended longer ago than this,
-  # while the market is open. Tune after measuring Yahoo's real delay (see scripts/update_data.py).
-  stale_after_minutes: 30
+  # Binance's public market-data-only servers (they cannot place orders). Tested from this network 2026-12-23.
+  # If they stop working, the main ones are https://api.binance.com and wss://stream.binance.com:9443
+  rest_url: https://data-api.binance.vision
+  ws_url: wss://data-stream.binance.vision
+  intervals: ["1m", "5m"]
+  backfill_days: 30             # history fetched on first start
+  quote_max_age_seconds: 10     # older bid/ask = stale = no trading
+  max_clock_offset_ms: 1000     # PC clock vs Binance; larger = no trading (quotes are timed by our clock)
+  clock_check_minutes: 60
+  gap_check_minutes: 5
 
-yfinance:
-  suffix: ".NS"          # RELIANCE -> RELIANCE.NS
-  index_ticker: "^NSEI"  # NIFTY50
+# ===================== NSE (paused; code kept working) =====================
+nse:
+  # Changing `stocks` or `index` while keeping the same experiment name is refused.
+  experiment: alphalab-v1
+  stocks: [RELIANCE, HDFCBANK, ICICIBANK, INFY, TCS, BHARTIARTL, ITC, LT, SBIN, AXISBANK,
+           KOTAKBANK, HINDUNILVR, BAJFINANCE, M&M, SUNPHARMA, MARUTI, NTPC, TITAN, ULTRACEMCO, HCLTECH]
+  index: NIFTY50
 
-market:
-  open: "09:15"
-  close: "15:30"
+  data:
+    db_path: data/nse.db
+    daily_history_start: 2010-01-01
+    # A symbol is "stale" when its newest 1-min bar ended longer ago than this while the market is open.
+    stale_after_minutes: 30
 
-# NSE Capital Market segment trading holidays on WEEKDAYS only (weekends are always closed).
-# Special sessions (Muhurat trading) are skipped: those days stay holidays here.
-# If a year is missing or not confirmed, the live loop refuses to start.
-holidays:
-  2026:
-    sources:
-      - https://nsearchives.nseindia.com/content/circulars/CMTR71775.pdf   # NSE/CMTR/71775, 12 Dec 2025
-      - https://nsearchives.nseindia.com/content/circulars/CMTR72260.pdf   # NSE/CMTR/72260, 12 Jan 2026 (adds 15 Jan)
-    confirmed_by_user: false
-    dates:
-      2026-01-15: Municipal Corporation Election in Maharashtra
-      2026-01-26: Republic Day
-      2026-03-03: Holi
-      2026-03-26: Shri Ram Navami
-      2026-03-31: Shri Mahavir Jayanti
-      2026-04-03: Good Friday
-      2026-04-14: Dr. Baba Saheb Ambedkar Jayanti
-      2026-05-01: Maharashtra Day
-      2026-05-28: Bakri Id
-      2026-06-26: Muharram
-      2026-09-14: Ganesh Chaturthi
-      2026-10-02: Mahatma Gandhi Jayanti
-      2026-10-20: Dussehra
-      2026-11-10: Diwali-Balipratipada
-      2026-11-24: Prakash Gurpurb Sri Guru Nanak Dev
-      2026-12-25: Christmas
-  2027:
-    sources:
-      - https://nsearchives.nseindia.com/content/circulars/CMTR78111.pdf   # NSE/CMTR/78111, 22 Dec 2026
-    confirmed_by_user: false
-    dates:
-      2027-01-26: Republic Day
-      2027-03-10: Id-Ul-Fitr (Ramadan Eid)
-      2027-03-22: Holi
-      2027-03-26: Good Friday
-      2027-04-14: Dr. Baba Saheb Ambedkar Jayanti
-      2027-04-15: Shri Ram Navami
-      2027-04-19: Shri Mahavir Jayanti
-      2027-05-17: Bakri Id
-      2027-06-16: Muharram
-      2027-10-29: Diwali Laxmi Pujan (Muhurat session skipped)
+  yfinance:
+    suffix: ".NS"          # RELIANCE -> RELIANCE.NS
+    index_ticker: "^NSEI"  # NIFTY50
+
+  market:
+    open: "09:15"
+    close: "15:30"
+
+  # NSE Capital Market segment trading holidays on WEEKDAYS only (weekends are always closed).
+  # Special sessions (Muhurat trading) are skipped: those days stay holidays here.
+  holidays:
+    2026:
+      sources:
+        - https://nsearchives.nseindia.com/content/circulars/CMTR71775.pdf   # NSE/CMTR/71775, 12 Dec 2025
+        - https://nsearchives.nseindia.com/content/circulars/CMTR72260.pdf   # NSE/CMTR/72260, 12 Jan 2026 (adds 15 Jan)
+      confirmed_by_user: false
+      dates:
+        2026-01-15: Municipal Corporation Election in Maharashtra
+        2026-01-26: Republic Day
+        2026-03-03: Holi
+        2026-03-26: Shri Ram Navami
+        2026-03-31: Shri Mahavir Jayanti
+        2026-04-03: Good Friday
+        2026-04-14: Dr. Baba Saheb Ambedkar Jayanti
+        2026-05-01: Maharashtra Day
+        2026-05-28: Bakri Id
+        2026-06-26: Muharram
+        2026-09-14: Ganesh Chaturthi
+        2026-10-02: Mahatma Gandhi Jayanti
+        2026-10-20: Dussehra
+        2026-11-10: Diwali-Balipratipada
+        2026-11-24: Prakash Gurpurb Sri Guru Nanak Dev
+        2026-12-25: Christmas
+    2027:
+      sources:
+        - https://nsearchives.nseindia.com/content/circulars/CMTR78111.pdf   # NSE/CMTR/78111, 22 Dec 2026
+      confirmed_by_user: false
+      dates:
+        2027-01-26: Republic Day
+        2027-03-10: Id-Ul-Fitr (Ramadan Eid)
+        2027-03-22: Holi
+        2027-03-26: Good Friday
+        2027-04-14: Dr. Baba Saheb Ambedkar Jayanti
+        2027-04-15: Shri Ram Navami
+        2027-04-19: Shri Mahavir Jayanti
+        2027-05-17: Bakri Id
+        2027-06-16: Muharram
+        2027-10-29: Diwali Laxmi Pujan (Muhurat session skipped)

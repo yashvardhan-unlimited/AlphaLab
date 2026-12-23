@@ -4,10 +4,12 @@ from datetime import date, datetime
 import numpy as np
 import pandas as pd
 
+from alphalab.calendars import NSECalendar
 from alphalab.config import load_config
 from alphalab.market_time import IST, expected_bar_starts
 
-CFG = load_config()
+CFG = load_config().nse
+CAL = NSECalendar(CFG)
 
 
 def ist(s: str) -> datetime:

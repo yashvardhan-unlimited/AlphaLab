@@ -6,7 +6,7 @@ import pytest
 from alphalab import quality, store
 from alphalab.market_time import IST
 from alphalab.providers import raw_dividend, undo_split_adjustment
-from tests.fakes import CFG, DEC_2026, ist, make_bars
+from tests.fakes import CAL, CFG, DEC_2026, ist, make_bars
 
 
 @pytest.fixture
@@ -14,8 +14,8 @@ def conn():
     return store.connect(":memory:")
 
 
-def fetched(t: str) -> str:
-    return ist(t).isoformat()
+def fetched(t: str):
+    return ist(t)
 
 
 # ---------- splits, bonuses, dividends ----------
@@ -87,14 +87,14 @@ def test_bars_available_at_blocks_unfinished_and_not_yet_received(conn):
     store.save_bars(conn, "X", "15m", bars.iloc[:3], fetched("2026-12-01 10:01"), "test")   # 09:15..09:45
     store.save_bars(conn, "X", "15m", bars.iloc[3:4], fetched("2026-12-01 10:16"), "test")  # 10:00 bar
     store.save_bars(conn, "X", "15m", bars.iloc[4:], fetched("2026-12-01 16:00"), "test")
-    assert store.bars_available_at(conn, CFG, "X", "15m", ist("2026-12-01 10:00")).empty  # nothing received yet
+    assert store.bars_available_at(conn, CAL, "X", "15m", ist("2026-12-01 10:00")).empty  # nothing received yet
     # At 10:14 the 10:00 bar has not ended yet -> only 3 bars.
-    assert len(store.bars_available_at(conn, CFG, "X", "15m", ist("2026-12-01 10:14"))) == 3
+    assert len(store.bars_available_at(conn, CAL, "X", "15m", ist("2026-12-01 10:14"))) == 3
     # At 10:15 it has ended but we only received it at 10:16 -> still 3 (live).
-    assert len(store.bars_available_at(conn, CFG, "X", "15m", ist("2026-12-01 10:15"))) == 3
-    assert len(store.bars_available_at(conn, CFG, "X", "15m", ist("2026-12-01 10:16"))) == 4
+    assert len(store.bars_available_at(conn, CAL, "X", "15m", ist("2026-12-01 10:15"))) == 3
+    assert len(store.bars_available_at(conn, CAL, "X", "15m", ist("2026-12-01 10:16"))) == 4
     # Backtest ignores download time but still never sees unfinished bars.
-    bt = store.bars_available_at(conn, CFG, "X", "15m", ist("2026-12-01 10:15"), respect_fetch_time=False)
+    bt = store.bars_available_at(conn, CAL, "X", "15m", ist("2026-12-01 10:15"), respect_fetch_time=False)
     assert len(bt) == 4 and bt.index[-1] == ist("2026-12-01 10:00")
 
 
@@ -102,17 +102,16 @@ def test_bars_available_at_adjusts_splits(conn):
     store.save_bars(conn, "X", "1d", two_day_daily(1000, 505), fetched("2026-12-11 16:00"), "test")
     acts = pd.DataFrame([(date(2026, 12, 11), "split", 2.0)], columns=["ex_date", "kind", "value"])
     store.save_actions(conn, "X", acts, fetched("2026-12-11 16:00"), "test")
-    df = store.bars_available_at(conn, CFG, "X", "1d", ist("2026-12-11 16:00"))
+    df = store.bars_available_at(conn, CAL, "X", "1d", ist("2026-12-11 16:00"))
     assert df["close"].tolist() == [500, 505]
 
 
 def test_stock_list_frozen_per_experiment(conn):
-    store.check_universe(conn, CFG)
-    store.check_universe(conn, CFG)  # same list: fine
-    changed = CFG.model_copy(update={"stocks": CFG.stocks[:-1]})
-    with pytest.raises(RuntimeError, match="Stock list changed"):
-        store.check_universe(conn, changed)
-    store.check_universe(conn, changed.model_copy(update={"experiment": "alphalab-v2"}))
+    store.check_universe(conn, "exp-1", CFG.all_symbols)
+    store.check_universe(conn, "exp-1", CFG.all_symbols)  # same list: fine
+    with pytest.raises(RuntimeError, match="Symbol list changed"):
+        store.check_universe(conn, "exp-1", CFG.all_symbols[:-1])
+    store.check_universe(conn, "exp-2", CFG.all_symbols[:-1])  # new experiment name: fine
 
 
 def test_same_issue_logged_once(conn):
@@ -130,7 +129,7 @@ def test_clean_bars_drops_duplicates_offsession_broken_and_unfinished():
     holiday = bars.iloc[[0]].copy(); holiday.index = pd.DatetimeIndex([ist("2026-12-25 10:00")])
     df = pd.concat([pre_open, bars, extra, holiday])
     df.iloc[5, df.columns.get_loc("high")] = df.iloc[5]["low"] - 1     # 10:15 bar: impossible candle
-    clean, issues = quality.clean_bars(CFG, df, "15m", now=ist("2026-12-01 11:20"))  # market open
+    clean, issues = quality.clean_bars(CAL, df, "15m", now=ist("2026-12-01 11:20"), newest_may_be_partial=True)
     assert {k for k, _ in issues} == {"duplicate", "outside_session", "bad_candle"}
     # 11:15 has not ended; 09:15..11:00 = 8 bars, minus the broken one.
     assert clean.index[-1] == ist("2026-12-01 11:00") and len(clean) == 7
@@ -140,9 +139,9 @@ def test_clean_bars_drops_duplicates_offsession_broken_and_unfinished():
 def test_clean_bars_drops_newest_bar_of_a_delayed_feed():
     # Delayed feed at 11:20 only reaches 11:00; that newest bar may still be filling in.
     bars = make_bars(DEC_2026[:1]).iloc[:8]                             # 09:15 .. 11:00
-    clean, _ = quality.clean_bars(CFG, bars, "15m", now=ist("2026-12-01 11:20"))
+    clean, _ = quality.clean_bars(CAL, bars, "15m", now=ist("2026-12-01 11:20"), newest_may_be_partial=True)
     assert clean.index[-1] == ist("2026-12-01 10:45")
-    after_close, _ = quality.clean_bars(CFG, bars, "15m", now=ist("2026-12-01 18:00"))
+    after_close, _ = quality.clean_bars(CAL, bars, "15m", now=ist("2026-12-01 18:00"))
     assert len(after_close) == 8                                        # market closed: all final
 
 
@@ -150,18 +149,19 @@ def test_filler_daily_bars_dropped_but_real_index_days_kept():
     df = two_day_daily(100, 100)
     df.loc[df.index[1], ["high", "volume"]] = [101.0, 0.0]   # index-like real day: range > 0, no volume
     df.loc[df.index[0], "volume"] = 0.0                      # flat + zero volume = Yahoo filler
-    clean, issues = quality.clean_bars(CFG, df, "1d", now=ist("2026-12-23 18:00"))
+    clean, issues = quality.clean_bars(CAL, df, "1d", now=ist("2026-12-23 18:00"))
     assert [k for k, _ in issues] == ["filler"] and list(clean.index) == [df.index[1]]
 
 
 def test_missing_bars_found():
     bars = make_bars(DEC_2026[:2]).drop([ist("2026-12-01 10:00"), ist("2026-12-02 15:15")])
-    gaps = quality.missing_bars(CFG, bars.index, "15m", DEC_2026[:2] + [date(2026, 12, 25)])
+    gaps = quality.missing_bars(CAL, bars.index, "15m", DEC_2026[:2] + [date(2026, 12, 25)])
     assert gaps == {date(2026, 12, 1): [ist("2026-12-01 10:00")], date(2026, 12, 2): [ist("2026-12-02 15:15")]}
 
 
 def test_stale_symbols_only_while_open():
     now = ist("2026-12-24 11:00")
     newest = {"FRESH": now - timedelta(minutes=16), "OLD": now - timedelta(minutes=45), "NONE": None}
-    assert quality.stale_symbols(CFG, newest, now) == ["NONE", "OLD"]
-    assert quality.stale_symbols(CFG, newest, ist("2026-12-24 18:00")) == []
+    limit = timedelta(minutes=CFG.data.stale_after_minutes)
+    assert quality.stale_symbols(newest, now, limit, market_open=True) == ["NONE", "OLD"]
+    assert quality.stale_symbols(newest, now, limit, market_open=False) == []

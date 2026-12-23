@@ -13,7 +13,7 @@ from datetime import date, datetime, timedelta
 
 import pandas as pd
 
-from alphalab.config import Config
+from alphalab.config import NSEConfig as Config
 from alphalab.market_time import IST
 
 PRICES = ["open", "high", "low", "close"]
@@ -106,7 +106,7 @@ class YFinanceProvider(DataProvider):
         start = start.astimezone(IST).replace(hour=0, minute=0, second=0, microsecond=0)
         if earliest and start < earliest:
             start += timedelta(days=1)
-        t =self.yf.Ticker(self.ticker(symbol))
+        t = self.yf.Ticker(self.ticker(symbol))
         chunk = timedelta(days=self.CHUNK_DAYS.get(interval, 100_000))
         frames, s = [], start
         while s < end:
@@ -122,4 +122,7 @@ class YFinanceProvider(DataProvider):
             o = self.cfg.market.open
             idx = idx.normalize() + pd.Timedelta(hours=o.hour, minutes=o.minute)
         df.index = idx.rename("ts")
-        return undo_split_adjustment(df, self._splits(symbol), datetime.now(IST).date())
+        df = undo_split_adjustment(df, self._splits(symbol), datetime.now(IST).date())
+        df[PRICES] = df[PRICES].round(4)      # Yahoo sends float noise; NSE ticks are 0.01-0.05
+        df["volume"] = df["volume"].round()
+        return df

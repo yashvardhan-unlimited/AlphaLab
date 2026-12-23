@@ -8,7 +8,7 @@ A bar can only be used once it has ENDED (see bar_end).
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from alphalab.config import Config
+from alphalab.config import NSEConfig as Config
 
 IST = ZoneInfo("Asia/Kolkata")
 INTRADAY_MINUTES = {"1m": 1, "15m": 15}
