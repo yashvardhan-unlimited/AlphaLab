@@ -314,3 +314,34 @@ def test_first_decision_happens_at_session_start_even_if_clock_moved_on():
     assert r.e.next_cycle == utc("2026-12-24 10:00:00")
     r.e.tick(utc("2026-12-24 10:00:00.010"))
     assert r.conn.execute("SELECT cycle_at FROM decisions").fetchall() == [("2026-12-24T10:00:00.000+00:00",)]
+
+
+def test_trades_are_marked_assisted_only_after_reveal(rig):
+    rig.start([HUMAN, "Hold BTC"])
+    buy = dict(symbol="ETHUSDT", side="BUY", amount_usdt=100.0, stop_loss_pct=3.0)
+    rig.human("2026-12-24 10:01:00", **buy)
+    rig.command("ui_reveal_agents", {}, "2026-12-24 10:01:05")
+    rig.human("2026-12-24 10:01:10", assisted=False, **buy)                # the panel cannot talk its way out of it
+    assert [r[0] for r in rig.conn.execute("SELECT assisted FROM orders WHERE participant='Human' ORDER BY id")] == [0, 1]
+
+
+def test_restart_refuses_if_settings_changed_during_a_session(rig):
+    rig.start([HUMAN, "Mean reversion"])
+    rig.new_engine()                                                       # unchanged: fine
+    rig.cfg.slippage_bps = 0
+    with pytest.raises(RuntimeError, match="slippage_bps"):
+        rig.new_engine()
+    rig.cfg.slippage_bps = CFG.slippage_bps
+    rig.cfg.baselines.mean_reversion.entry_z = -1.0
+    with pytest.raises(RuntimeError, match="Mean reversion"):
+        rig.new_engine()
+
+
+def test_status_row_and_second_engine_is_refused(rig):
+    rig.quote_all("2026-12-24 10:00:00")
+    rig.e.save_status("running", utc("2026-12-24 10:00:01"))
+    s = ledger.load_engine_status(rig.conn)
+    assert s["quotes"]["BTCUSDT"]["bid"] == 99.99 and s["blockers"]["BTCUSDT"] is None
+    with pytest.raises(RuntimeError, match="another engine"):
+        rig.new_engine().refuse_second_engine(utc("2026-12-24 10:00:05"))
+    rig.new_engine().refuse_second_engine(utc("2026-12-24 10:00:30"))      # old status: the other one is gone

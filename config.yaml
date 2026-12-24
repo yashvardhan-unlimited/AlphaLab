@@ -24,7 +24,7 @@ crypto:
     taker_rate: 0.001           # 0.100% = Binance spot "Regular User" (VIP 0) taker, no BNB discount
     source: https://www.binance.com/en/fee/schedule
     checked_on: 2026-12-24      # page showed "0.100% / 0.100%" maker/taker; no effective date on the page
-    confirmed_by_user: false
+    confirmed_by_user: true     # 2026-12-25
   # MODEL ASSUMPTION (not an exchange fact): extra cost on top of the best bid/ask, because a real
   # order larger than the top-of-book quantity would fill at slightly worse prices. 2 bps = 0.02%.
   slippage_bps: 2

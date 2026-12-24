@@ -10,6 +10,7 @@ import subprocess
 from dataclasses import dataclass, field
 from datetime import datetime
 
+from alphalab.calendars import UTC
 from alphalab.config import ROOT
 from alphalab.store import iso, utc_now
 
@@ -78,6 +79,10 @@ CREATE TABLE IF NOT EXISTS commands (                -- control panel -> engine;
     id INTEGER PRIMARY KEY, created_at TEXT NOT NULL, kind TEXT NOT NULL, payload TEXT NOT NULL,
     status TEXT NOT NULL DEFAULT 'new' CHECK (status IN ('new', 'done', 'failed')),
     result TEXT, processed_at TEXT
+);
+CREATE TABLE IF NOT EXISTS engine_status (           -- one row, rewritten every second for the control panel
+    id INTEGER PRIMARY KEY CHECK (id = 1), ts TEXT NOT NULL,
+    state TEXT NOT NULL CHECK (state IN ('starting', 'running', 'stopped')), content TEXT NOT NULL
 );
 """
 
@@ -148,6 +153,30 @@ def load_portfolio(conn, session_id: int, participant: str) -> Portfolio:
             "ORDER BY filled_at, order_id", (session_id, participant)):
         p.apply(side, symbol, qty, notional, fee)
     return p
+
+
+def save_engine_status(conn, state: str, now: datetime, content: dict) -> None:
+    with conn:
+        conn.execute("INSERT OR REPLACE INTO engine_status VALUES (1,?,?,?)", (iso(now), state, json.dumps(content)))
+
+
+def load_engine_status(conn) -> dict | None:
+    row = conn.execute("SELECT ts, state, content FROM engine_status WHERE id=1").fetchone()
+    return {"ts": datetime.fromisoformat(row[0]), "state": row[1], **json.loads(row[2])} if row else None
+
+
+def first_value_today(conn, session_id: int, participant: str, now: datetime) -> float | None:
+    """Value at 00:00 UTC (the first equity record of the UTC day), or None if there is none yet."""
+    midnight = now.astimezone(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
+    row = conn.execute("SELECT value FROM equity WHERE session_id=? AND participant=? AND ts>=? ORDER BY ts LIMIT 1",
+                       (session_id, participant, iso(midnight))).fetchone()
+    return row[0] if row else None
+
+
+def agents_revealed(conn, session_started_at: datetime, at: datetime) -> bool:
+    """Has Human pressed "Reveal" in this session before `at`? Then Human's trades count as assisted."""
+    return conn.execute("SELECT 1 FROM commands WHERE kind='ui_reveal_agents' AND created_at BETWEEN ? AND ? LIMIT 1",
+                        (iso(session_started_at), iso(at))).fetchone() is not None
 
 
 def session_summary(conn, session_id: int) -> list[dict]:

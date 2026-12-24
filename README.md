@@ -8,8 +8,11 @@ python -m venv .venv
 .venv\Scripts\python -m pip install -r requirements.txt
 .venv\Scripts\python -m pytest                          # run tests
 
-# crypto (active)
-.venv\Scripts\python -m alphalab.engine                 # trading engine (includes the data collector)
+# crypto (active): two terminals. Closing the browser or the panel never stops trading.
+.venv\Scripts\python -m alphalab.engine                 # 1. trading engine (includes the data collector)
+.venv\Scripts\python -m streamlit run panel/app.py      # 2. control panel: http://127.0.0.1:8501 (this machine only)
+
+# without the panel
 .venv\Scripts\python -m alphalab.engine --new-session 1h   # start a session (Human + baselines + random agents)
 .venv\Scripts\python -m alphalab.collect                # data collector only, runs until Ctrl+C
 .venv\Scripts\python -m alphalab.collect --seconds 60   # short live check
@@ -19,4 +22,8 @@ python -m venv .venv
 .venv\Scripts\python scripts\nse_update_data.py
 ```
 
-Settings live in `config.yaml`. Data goes to `data/` (not in git). Times are stored in UTC and shown in IST.
+Settings live in `config.yaml` (don't edit it during a session: the engine refuses to continue one with changed
+rules). Restart the engine and panel after changing code or settings. Data goes to `data/` (not in git). Times are stored in UTC and shown in IST.
+
+To try things without touching the real database, set another one in both terminals first:
+`$env:ALPHALAB_DB = "data/smoke.db"`.

@@ -63,7 +63,6 @@ class HumanOrder(BaseModel):
     limit_price: float | None = Field(default=None, gt=0)
     stop_loss_pct: float | None = None
     reason: str = Field(min_length=3)
-    assisted: bool = False
 
     @model_validator(mode="after")
     def one_size(self):
@@ -108,6 +107,7 @@ class Engine(Collector):
         self.agents = known_agents(cfg)
         self.recent: dict[str, deque] = defaultdict(lambda: deque(maxlen=2000))  # for click-time fills
         self.last_equity_at: datetime | None = None
+        self.last_status_at: datetime | None = None
         self.load_state()
 
     # ---------- state (rebuilt from the database: restart-safe) ----------
@@ -118,11 +118,12 @@ class Engine(Collector):
         self.stops: dict[str, dict[str, float]] = defaultdict(dict)   # symbol -> {participant: stop price}
         self.stop_orders: set[tuple[str, str]] = set()
         self.day_start: dict[str, tuple] = {}
-        row = self.conn.execute("SELECT id, started_at, planned_end, paused, decision_minutes FROM sessions "
+        row = self.conn.execute("SELECT id, started_at, planned_end, paused, decision_minutes, settings FROM sessions "
                                 "WHERE status='running' ORDER BY id DESC LIMIT 1").fetchone()
         if row is None:
             return
-        sid, started, planned_end, paused, every = row
+        sid, started, planned_end, paused, every, settings = row
+        self.refuse_changed_settings(sid, every, settings)
         self.session = {"id": sid, "started_at": datetime.fromisoformat(started), "paused": bool(paused),
                         "planned_end": datetime.fromisoformat(planned_end) if planned_end else None,
                         "every": timedelta(minutes=every)}
@@ -144,6 +145,25 @@ class Engine(Collector):
         elapsed = (self.clock() - self.session["started_at"]) / self.session["every"]
         self.next_cycle = self.session["started_at"] + max(0, math.ceil(elapsed)) * self.session["every"]
 
+    def session_settings(self, every: int) -> dict:
+        return {"symbols": self.cfg.symbols, "fees": self.cfg.fees.model_dump(mode="json"),
+                "slippage_bps": self.cfg.slippage_bps, "risk": self.cfg.risk.model_dump(),
+                "quote_max_age_seconds": self.cfg.quote_max_age_seconds, "decision_minutes": every,
+                "default_cash": self.cfg.session.starting_cash}
+
+    def refuse_changed_settings(self, sid: int, every: int, settings: str) -> None:
+        """A session keeps the rules and agent settings it started with. If config.yaml was edited while the
+        engine was off, continuing would mix two sets of rules in one result, so refuse instead."""
+        changed = [k for k, v in self.session_settings(every).items() if json.loads(settings).get(k) != v]
+        for name, saved in self.conn.execute(
+                "SELECT p.name, v.settings FROM participants p JOIN agent_versions v ON v.id = p.version_id "
+                "WHERE p.session_id=?", (sid,)):
+            if name not in self.agents or self.agents[name].settings() != json.loads(saved):
+                changed.append(name)
+        if changed:
+            raise RuntimeError(f"config.yaml changed while session #{sid} is still running ({', '.join(changed[:5])}). "
+                               "Undo the change, let the session end, then edit the settings.")
+
     @property
     def rules(self) -> dict[str, tuple]:
         return {s: (step, mn) for s, step, mn in
@@ -162,10 +182,9 @@ class Engine(Collector):
         cached = self.day_start.get(name)
         if cached and cached[0] == today:
             return cached[1]
-        midnight = datetime(today.year, today.month, today.day, tzinfo=now.tzinfo)
-        row = self.conn.execute("SELECT value FROM equity WHERE session_id=? AND participant=? AND ts>=? "
-                                "ORDER BY ts LIMIT 1", (self.session["id"], name, iso(midnight))).fetchone()
-        value = row[0] if row else self.value_of(name)
+        value = ledger.first_value_today(self.conn, self.session["id"], name, now)
+        if value is None:
+            value = self.value_of(name)
         self.day_start[name] = (today, value)
         return value
 
@@ -392,6 +411,32 @@ class Engine(Collector):
     def periodic(self, now: datetime) -> None:
         super().periodic(now)
         self.tick(now)
+        if self.last_status_at is None or now - self.last_status_at >= timedelta(seconds=1):
+            self.last_status_at = now
+            self.save_status("running", now)
+
+    def save_status(self, state: str, now: datetime) -> None:
+        """What the control panel shows as live: prices, data health, clock."""
+        ledger.save_engine_status(self.conn, state, now, {
+            "clock_offset_ms": self.clock_offset_ms,
+            "blockers": {s: self.trading_blocker(s, now) for s in self.cfg.symbols},
+            "quotes": {s: {"bid": q.bid, "ask": q.ask, "received_at": iso(q.received_at)}
+                       for s, q in self.latest.items()}})
+
+    def refuse_second_engine(self, now: datetime) -> None:
+        """Two engines on one database would both act on the same orders."""
+        s = ledger.load_engine_status(self.conn)
+        if s and s["state"] == "running" and now - s["ts"] < timedelta(seconds=10):
+            raise RuntimeError("another engine is already running on this database "
+                               "(if it just crashed, wait 10 seconds and try again)")
+
+    def run(self, seconds: float | None = None) -> None:
+        self.refuse_second_engine(utc_now())
+        self.save_status("starting", utc_now())   # filling history can take a minute
+        try:
+            super().run(seconds)
+        finally:
+            self.save_status("stopped", utc_now())
 
     # ---------- sessions ----------
 
@@ -416,10 +461,7 @@ class Engine(Collector):
             if n in self.agents and self.agents[n].kind in ("baseline", "random") and amount != default:
                 raise ValueError(f"baselines and random agents always start with {default}")
         every = cmd.decision_minutes or self.cfg.session.decision_minutes
-        settings = {"symbols": self.cfg.symbols, "fees": self.cfg.fees.model_dump(mode="json"),
-                    "slippage_bps": self.cfg.slippage_bps, "risk": self.cfg.risk.model_dump(),
-                    "quote_max_age_seconds": self.cfg.quote_max_age_seconds, "decision_minutes": every,
-                    "default_cash": default}
+        settings = self.session_settings(every)
         end = now + timedelta(minutes=cmd.minutes) if cmd.minutes else None
         with self.conn:
             sid = self.conn.execute(
@@ -488,7 +530,7 @@ class Engine(Collector):
         if kind == "stop_session":
             self.session["planned_end"] = now
             self.end_session(now)
-            return "session stopped"
+            return "session stopped" if self.session is None else "stopping as soon as prices are fresh"
         if kind in ("pause_all", "resume_all"):
             self.session["paused"] = kind == "pause_all"
             with self.conn:
@@ -525,7 +567,8 @@ class Engine(Collector):
             qty = h.qty or (p.qty.get(h.symbol, 0.0) * h.pct / 100 if h.side == "SELL" else None)
             oid, status, problem = self.create_order(
                 HUMAN, h.side, h.symbol, h.kind, clicked, h.reason, spend_usdt=spend, qty=qty,
-                limit_price=h.limit_price, stop_loss_pct=h.stop_loss_pct, command_id=cid, assisted=h.assisted)
+                limit_price=h.limit_price, stop_loss_pct=h.stop_loss_pct, command_id=cid,
+                assisted=ledger.agents_revealed(self.conn, self.session["started_at"], clicked))
             return f"order #{oid} {status}" + (f": {problem}" if problem else "")
         raise ValueError(f"unknown command {kind!r}")
 

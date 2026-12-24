@@ -1,4 +1,5 @@
 """Load config.yaml and check it with pydantic, so a typo fails loudly at startup."""
+import os
 from datetime import date, time
 from pathlib import Path
 
@@ -120,4 +121,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 def load_config(path: str | Path = ROOT / "config.yaml") -> Config:
     with open(path, encoding="utf-8") as f:
-        return Config(**yaml.safe_load(f))
+        cfg = Config(**yaml.safe_load(f))
+    # test runs set ALPHALAB_DB so they never touch the real database
+    cfg.crypto.db_path = os.environ.get("ALPHALAB_DB", cfg.crypto.db_path)
+    return cfg
