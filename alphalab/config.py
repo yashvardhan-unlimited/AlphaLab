@@ -12,6 +12,47 @@ class Strict(BaseModel):
 
 # ---------- crypto (active market) ----------
 
+class FeeSettings(Strict):
+    taker_rate: float
+    source: str
+    checked_on: date
+    confirmed_by_user: bool
+
+
+class RiskSettings(Strict):
+    max_position_pct: float
+    max_daily_loss_pct: float
+    stop_loss_min_pct: float
+    stop_loss_max_pct: float
+
+
+class SessionSettings(Strict):
+    starting_cash: float
+    decision_minutes: int
+
+
+class MeanReversionSettings(Strict):
+    entry_z: float
+    exit_z: float
+    size_pct: float
+    stop_loss_pct: float
+
+
+class RandomSettings(Strict):
+    version_label: str
+    count: int
+    base_seed: int
+    trade_prob: float
+    size_pct_min: float
+    size_pct_max: float
+    stop_loss_pct: float
+
+
+class BaselineSettings(Strict):
+    mean_reversion: MeanReversionSettings
+    random: RandomSettings
+
+
 class CryptoConfig(Strict):
     experiment: str
     symbols: list[str]
@@ -24,6 +65,11 @@ class CryptoConfig(Strict):
     max_clock_offset_ms: float
     clock_check_minutes: int
     gap_check_minutes: int
+    fees: FeeSettings
+    slippage_bps: float
+    risk: RiskSettings
+    session: SessionSettings
+    baselines: BaselineSettings
 
 
 # ---------- NSE (paused, kept working) ----------

@@ -9,7 +9,9 @@ python -m venv .venv
 .venv\Scripts\python -m pytest                          # run tests
 
 # crypto (active)
-.venv\Scripts\python -m alphalab.collect                # live collector, runs until Ctrl+C
+.venv\Scripts\python -m alphalab.engine                 # trading engine (includes the data collector)
+.venv\Scripts\python -m alphalab.engine --new-session 1h   # start a session (Human + baselines + random agents)
+.venv\Scripts\python -m alphalab.collect                # data collector only, runs until Ctrl+C
 .venv\Scripts\python -m alphalab.collect --seconds 60   # short live check
 .venv\Scripts\python -m alphalab.collect --report       # what is stored
 

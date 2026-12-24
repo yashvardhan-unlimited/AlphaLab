@@ -155,6 +155,10 @@ class Collector:
             done = self.sampler.add(q)
             if done:
                 store.save_quotes(self.conn, done)
+            self.on_quote(q)
+
+    def on_quote(self, q: Quote) -> None:
+        """Hook for the trading engine (fills and stop-losses happen on live quotes)."""
 
     def periodic(self, now: datetime) -> None:
         mono = time.monotonic()

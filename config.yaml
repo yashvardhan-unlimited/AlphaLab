@@ -19,6 +19,41 @@ crypto:
   clock_check_minutes: 60
   gap_check_minutes: 5
 
+  # Exchange fee. Sessions refuse to start until confirmed_by_user is true.
+  fees:
+    taker_rate: 0.001           # 0.100% = Binance spot "Regular User" (VIP 0) taker, no BNB discount
+    source: https://www.binance.com/en/fee/schedule
+    checked_on: 2026-12-24      # page showed "0.100% / 0.100%" maker/taker; no effective date on the page
+    confirmed_by_user: false
+  # MODEL ASSUMPTION (not an exchange fact): extra cost on top of the best bid/ask, because a real
+  # order larger than the top-of-book quantity would fill at slightly worse prices. 2 bps = 0.02%.
+  slippage_bps: 2
+
+  risk:
+    max_position_pct: 25        # of portfolio value, per coin (Hold BTC is exempt: it must hold 100%)
+    max_daily_loss_pct: 3       # below this vs value at 00:00 UTC: no new buys; exits always allowed
+    stop_loss_min_pct: 0.5      # every buy needs a stop-loss in this range (hold baselines exempt)
+    stop_loss_max_pct: 20
+
+  session:
+    starting_cash: 10000        # USDT, default for everyone
+    decision_minutes: 5
+
+  baselines:
+    mean_reversion:             # buy when price is unusually low vs its recent average, sell on recovery
+      entry_z: -2.0             # buy when 20-bar z-score is below this
+      exit_z: 0.0               # sell when it climbs back above this
+      size_pct: 10
+      stop_loss_pct: 3
+    random:                     # agents that trade at random: the "luck" yardstick
+      version_label: r1
+      count: 100
+      base_seed: 20261224       # agent i uses seed base_seed + i (saved with each participant)
+      trade_prob: 0.10          # chance of trading at each decision (to be matched to LLMs after Phase 4)
+      size_pct_min: 5
+      size_pct_max: 20
+      stop_loss_pct: 3
+
 # ===================== NSE (paused; code kept working) =====================
 nse:
   # Changing `stocks` or `index` while keeping the same experiment name is refused.
