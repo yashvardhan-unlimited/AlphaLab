@@ -8,6 +8,9 @@ logs/
 *.key
 *.pem
 secrets*
+# web interface (rebuilt with npm)
+web/node_modules/
+web/dist/
 # python
 .venv/
 __pycache__/

@@ -1,0 +1,45 @@
+// Leaderboard pieces used by both Overview and History.
+import { num, pct, tone } from "../format.js";
+import { Money, Note, Table, useApp, Who } from "../ui.jsx";
+
+const coloured = (key, digits) => (r) => <span className={tone(r[key])}>{pct(r[key], digits)}</span>;
+
+const COLUMNS = [
+  { key: "rank", label: "#", render: (_, i) => i + 1 },
+  { key: "name", label: "Participant", render: (r) => <Who name={r.name} version={r.version} /> },
+  { key: "return_pct", label: "Return", num: true, render: coloured("return_pct") },
+  { key: "pnl", label: "Profit/loss", num: true, render: (r) => <Money value={r.pnl} sign /> },
+  { key: "vs_btc_pct", label: "vs Hold BTC", num: true, render: coloured("vs_btc_pct") },
+  { key: "vs_equal_pct", label: "vs Equal-weight", num: true, render: coloured("vs_equal_pct") },
+  { key: "beats_random_pct", label: "Beats random", num: true, render: (r) => (r.beats_random_pct === null ? "–" : `${num(r.beats_random_pct, 0)}%`) },
+  { key: "max_drawdown_pct", label: "Max drawdown", num: true, render: (r) => pct(r.max_drawdown_pct) },
+  { key: "trades", label: "Trades", num: true },
+  { key: "closed", label: "Closed", num: true },
+  { key: "win_rate_pct", label: "Win rate", num: true, render: (r) => (r.win_rate_pct === null ? "–" : `${num(r.win_rate_pct, 0)}%`) },
+  { key: "fees", label: "Fees", num: true, render: (r) => <Money value={r.fees} /> },
+  { key: "after_tax_pct", label: "After tax (est.)", num: true, render: (r) => pct(r.after_tax_pct) },
+];
+
+export function Leaderboard({ board }) {
+  return (
+    <>
+      <Table columns={COLUMNS} rows={board} rowKey={(r) => r.name} />
+      <p className="muted small">
+        Ranked by % return after fees. Open positions count at the bid minus the fee. The Indian tax figure is a rough estimate: 30% of each
+        profitable sale, with no deduction for losses.
+      </p>
+    </>
+  );
+}
+
+export function LuckWarning({ results }) {
+  const { setup } = useApp();
+  const few = results.board.filter((r) => r.closed < setup.min_closed_trades).length;
+  if (results.hours >= 24 && !few) return null;
+  const length = results.hours < 1 ? `${num(results.hours * 60, 0)} minutes` : `${num(results.hours, 1)} hours`;
+  return (
+    <Note kind="warn">
+      These results mostly show luck: {length} of trading{few > 0 && `, and ${few} of ${results.board.length} participants have fewer than ${setup.min_closed_trades} closed trades`}.
+    </Note>
+  );
+}

@@ -7,10 +7,11 @@ no accounts, no real orders.** Active market: crypto (Binance public data). NSE:
 python -m venv .venv
 .venv\Scripts\python -m pip install -r requirements.txt
 .venv\Scripts\python -m pytest                          # run tests
+cd web; npm install; npm run build; cd ..               # build the interface (needs Node.js; again after changing web/src)
 
 # crypto (active): two terminals. Closing the browser or the panel never stops trading.
 .venv\Scripts\python -m alphalab.engine                 # 1. trading engine (includes the data collector)
-.venv\Scripts\python -m streamlit run panel/app.py      # 2. control panel: http://127.0.0.1:8501 (this machine only)
+.venv\Scripts\python -m alphalab.web                    # 2. control panel: opens http://127.0.0.1:8600 (this machine only)
 
 # without the panel
 .venv\Scripts\python -m alphalab.engine --new-session 1h   # start a session (Human + baselines + random agents)
@@ -27,3 +28,5 @@ rules). Restart the engine and panel after changing code or settings. Data goes 
 
 To try things without touching the real database, set another one in both terminals first:
 `$env:ALPHALAB_DB = "data/smoke.db"`.
+
+The interface is a React app in `web/src`. `alphalab/web.py` serves it, reads the database, and passes your clicks to the engine.
