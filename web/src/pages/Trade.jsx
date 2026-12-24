@@ -148,8 +148,8 @@ export default function Trade({ detail }) {
           <p className="muted small">Finished bars only, IST. Lower pane: {INDICATORS[indicator]}.</p>
         </Panel>
         <Panel title={`Trade ${coin(symbol)}`}>
-          {me ? (me.status === "stopped" ? <Note>You closed your account for this session.</Note> : <OrderTicket symbol={symbol} me={me} reloadOrders={orders.reload} />)
-            : <Note>{running ? "You are not part of this session, so you can only watch. Include Human in the next one to trade." : <>No session is running. <a href="#/new">Start one that includes Human</a> to trade.</>}</Note>}
+          {me ? (me.status === "stopped" ? <Note>You stopped your account. It opens again after the next reset.</Note> : <OrderTicket symbol={symbol} me={me} reloadOrders={orders.reload} />)
+            : <Note>{running ? "You are not part of this experiment, so you can only watch." : "You can trade as soon as live prices arrive."}</Note>}
         </Panel>
       </div>
       {me && (
@@ -180,7 +180,7 @@ export default function Trade({ detail }) {
               ]} />
             </Panel>
           )}
-          <Panel title="My orders this session">
+          <Panel title="My orders">
             <Table tall rows={orders.data} rowKey={(o) => o.id} empty="No orders yet." columns={[
               { key: "created_at", label: "Time (IST)", render: (o) => dateTime(o.created_at) },
               { key: "side", label: "Order", render: (o) => `${o.side === "BUY" ? "Buy" : "Sell"} ${coin(o.symbol)}${o.kind === "market" ? "" : ` (${o.kind})`}` },

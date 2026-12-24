@@ -1,17 +1,15 @@
 import { useEffect, useState } from "react";
-import { Bot, ChartCandlestick, CirclePlus, History as HistoryIcon, LayoutDashboard, Moon, Pause, Play, Sun } from "lucide-react";
-import { usePoll } from "./api.js";
+import { Bot, ChartCandlestick, History as HistoryIcon, LayoutDashboard, Moon, Pause, Play, Sun } from "lucide-react";
+import { startEngine, usePoll } from "./api.js";
 import { duration } from "./format.js";
 import { ActionButton, AppContext, Note, useToasts } from "./ui.jsx";
 import Overview from "./pages/Overview.jsx";
-import NewSession from "./pages/NewSession.jsx";
 import Trade from "./pages/Trade.jsx";
 import Agents from "./pages/Agents.jsx";
 import History from "./pages/History.jsx";
 
 const PAGES = {
   overview: ["Overview", LayoutDashboard, Overview],
-  new: ["New session", CirclePlus, NewSession],
   trade: ["Trade", ChartCandlestick, Trade],
   agents: ["Agents", Bot, Agents],
   history: ["History", HistoryIcon, History],
@@ -31,32 +29,36 @@ function useRoute() {
 
 function SessionState({ live }) {
   const s = live.session;
-  if (!s || s.status !== "running") return <span className="session-state">No session running</span>;
+  if (!s || s.status !== "running") return <span className="session-state muted">Not trading</span>;
   const now = new Date(live.now), start = new Date(s.started_at), end = s.planned_end && new Date(s.planned_end);
   return (
     <span className="session-state">
-      <b>Session {s.id}</b>
+      <b>Trading</b>
       <span className={`status ${s.paused ? "paused" : "running"}`}>{s.paused ? "Paused" : "Running"}</span>
       {end ? (
         <>
           <progress max={end - start} value={Math.min(now - start, end - start)} aria-label="Session progress" />
           <span className="muted">{duration(end - now)} left</span>
         </>
-      ) : <span className="muted">{duration(now - start)}, until stopped</span>}
+      ) : <span className="muted">for {duration(now - start)}</span>}
     </span>
   );
 }
 
-function EngineProblem({ engine }) {
+function EngineProblem({ engine, toast }) {
   if (engine.alive) {
     const blocked = Object.entries(engine.blockers).filter(([, why]) => why);
     return blocked.length ? <Note kind="warn">No trading right now on {blocked.map(([s, why]) => `${s.replace("USDT", "")} (${why})`).join(", ")}.</Note> : null;
   }
   if (engine.state === "starting") return <Note>The engine is starting and loading price history. The first time this takes a few minutes.</Note>;
   return (
-    <Note kind="bad">
-      The engine is not running, so nothing is being traded. Start it in a terminal: <code>.venv\Scripts\python -m alphalab.engine</code>
-    </Note>
+    <div className="note bad with-button">
+      <span>
+        The trading engine is not running, so nothing is being traded.
+        {engine.problem && <> It stopped with: <code>{engine.problem}</code></>}
+      </span>
+      <button type="button" className="button" onClick={() => startEngine().then(() => toast(true, "Starting the engine")).catch((e) => toast(false, "Not started", e.message))}>Start engine</button>
+    </div>
   );
 }
 
@@ -107,7 +109,7 @@ export default function App() {
         </header>
         <main>
           {error && <Note kind="bad">{error.message}</Note>}
-          {live.data && <EngineProblem engine={live.data.engine} />}
+          {live.data && <EngineProblem engine={live.data.engine} toast={toast} />}
           {showInr && (inr.data
             ? <p className="muted small">1 USD = ₹{inr.data.rate.toFixed(2)}, ECB daily rate of {inr.data.date}. Assumes USDT ≈ USD.</p>
             : inr.error && <Note kind="warn">{inr.error.message}. Amounts are in USDT only.</Note>)}

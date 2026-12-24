@@ -26,6 +26,8 @@ const post = (path, body = {}) =>
 
 export const preview = (order) => post("preview", order).then((r) => r.json());
 
+export const startEngine = () => post("engine/start");
+
 /** Load `path` now and again every `ms`. Keeps showing the last data if one request fails. */
 export function usePoll(path, ms) {
   const [state, setState] = useState({ path: null, data: null, error: null });

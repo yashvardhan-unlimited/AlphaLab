@@ -1,12 +1,16 @@
 """Local web server for the control panel (PAPER TRADING ONLY). The React app in web/ is its only client.
 
 It reads the database and writes COMMANDS for the engine; it never changes a portfolio itself.
-Closing the browser, or stopping this server, has no effect on trading.
+It also starts the engine, as a separate process, and starts it again if it crashes. Closing the browser, or
+stopping this server, has no effect on trading. To stop trading completely: python -m alphalab.engine --stop
 
 Run:  .venv\\Scripts\\python -m alphalab.web        then open http://127.0.0.1:8600
 """
 import argparse
 import json
+import socket
+import subprocess
+import sys
 import threading
 import time
 import urllib.request
@@ -24,9 +28,8 @@ from pydantic import BaseModel
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from alphalab import ledger, stats, store
-from alphalab.agents import baseline_agents
 from alphalab.config import ROOT, load_config
-from alphalab.engine import HUMAN, RANDOM_GROUP, HumanOrder, StartSession
+from alphalab.engine import HUMAN, HumanOrder
 from alphalab.execution import Costs, buy_calc, holdings_value, liquidation_value, sell_calc
 from alphalab.features import add_features
 from alphalab.risk import OrderRequest, RiskContext, check_order
@@ -39,6 +42,51 @@ INDICATORS = ["rsi_14", "zscore_20", "atr_14", "vwap_dev", "rel_volume"]
 app = FastAPI(title="AlphaLab", docs_url=None, redoc_url=None, openapi_url=None)
 # This machine only: other host names are refused, so a web page elsewhere cannot reach us through DNS tricks.
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
+
+
+class EngineKeeper:
+    """Keeps one engine running next to this server."""
+
+    def __init__(self):
+        self.process, self.started_at = None, 0.0
+
+    def start(self) -> bool:
+        """Start an engine if none runs. Two at once are impossible: the engine itself takes a lock."""
+        lock = ledger.engine_lock(cfg().db_path)
+        if lock is None:
+            return False
+        lock.close()
+        log = ROOT / "logs" / "engine.log"
+        log.parent.mkdir(exist_ok=True)
+        with open(log, "a", encoding="utf-8") as out:
+            # its own hidden console: closing this window or pressing Ctrl+C here does not reach the engine
+            self.process = subprocess.Popen([sys.executable, "-u", "-m", "alphalab.engine"], cwd=ROOT, stdout=out,
+                                            stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        self.started_at = time.monotonic()
+        return True
+
+    def problem(self) -> str | None:
+        """Why the engine we started gave up, if it did (the last line of its log)."""
+        if self.process is None or self.process.poll() in (None, 0):
+            return None
+        lines = (ROOT / "logs" / "engine.log").read_text(encoding="utf-8", errors="replace").strip().splitlines()
+        return lines[-1] if lines else "unknown error"
+
+    def watch(self) -> None:
+        while True:
+            time.sleep(10)
+            try:
+                with db() as conn:
+                    s = ledger.load_engine_status(conn)
+                # "stopped" is only written when somebody stopped it on purpose
+                if s and s["state"] != "stopped" and time.monotonic() - self.started_at > 60:
+                    self.start()
+            except Exception as e:
+                print(f"engine check failed: {e!r}", flush=True)
+
+
+keeper = EngineKeeper()
 
 
 @app.middleware("http")
@@ -133,8 +181,12 @@ _cache: dict[tuple, tuple] = {}
 def cached(key: tuple, seconds: float, make):
     """Session tables are re-read by every open page; computing them once per few seconds is enough."""
     hit = _cache.get(key)
-    if hit is None or time.monotonic() - hit[0] > seconds:
-        hit = _cache[key] = (time.monotonic(), make())
+    if hit is None or time.monotonic() > hit[0]:
+        began = time.monotonic()
+        value = make()
+        done = time.monotonic()
+        # a very long session takes longer to compute, so it is also kept for longer
+        hit = _cache[key] = (done + max(seconds, 10 * (done - began)), value)
     return hit[1]
 
 
@@ -150,9 +202,7 @@ def session_table(conn, sid: int, make) -> pd.DataFrame:
 @app.get("/api/setup")
 def setup():
     c = cfg()
-    return {"symbols": c.symbols, "human": HUMAN, "random_group": RANDOM_GROUP,
-            "baselines": [a.name for a in baseline_agents(c)], "random_count": c.baselines.random.count,
-            "starting_cash": c.session.starting_cash, "decision_minutes": c.session.decision_minutes,
+    return {"symbols": c.symbols, "human": HUMAN, "starting_cash": c.session.starting_cash,
             "risk": c.risk.model_dump(), "fee_rate": c.fees.taker_rate, "slippage_bps": c.slippage_bps,
             "min_closed_trades": stats.MIN_CLOSED_TRADES}
 
@@ -163,7 +213,7 @@ def live():
     with db() as conn:
         status, session = engine_status(conn), get_session(conn)
         out = {"now": iso(utc_now()), "session": None, "accounts": [], "hidden": False, "engine": {
-            "alive": status["alive"], "state": status["state"], "age": status["age"],
+            "alive": status["alive"], "state": status["state"], "problem": keeper.problem(), "age": status["age"],
             "clock_offset_ms": status["clock_offset_ms"], "blockers": status["blockers"], "quotes": status["quotes"]}}
         if session is None:
             return out
@@ -369,7 +419,7 @@ def preview(payload: dict):
 
 
 class Command(BaseModel):
-    kind: Literal["start_session", "stop_session", "pause_all", "resume_all", "pause", "resume", "close_and_stop",
+    kind: Literal["reset", "pause_all", "resume_all", "pause", "resume", "close_and_stop",
                   "cancel_order", "human_order", "ui_reveal_agents"]
     payload: dict = {}
 
@@ -380,16 +430,16 @@ def send_command(cmd: Command):
     clicked = utc_now()
     if cmd.kind == "human_order":
         order_from(cmd.payload)
-    if cmd.kind == "start_session":
-        try:
-            StartSession(**cmd.payload)
-        except ValueError as e:
-            raise HTTPException(422, str(e))
     with db() as conn:
         # Without an engine, an action would run much later, when you no longer expect it. Pausing is always safe.
         if cmd.kind not in ("pause_all", "ui_reveal_agents") and not engine_status(conn)["alive"]:
             raise HTTPException(409, "The engine is not running, so nothing was sent")
         return {"id": ledger.add_command(conn, cmd.kind, cmd.payload, clicked)}
+
+
+@app.post("/api/engine/start")
+def start_engine():
+    return {"started": keeper.start()}
 
 
 @app.get("/api/commands/{cid}")
@@ -424,7 +474,17 @@ def main() -> None:
     if not DIST.exists():
         raise SystemExit("The interface is not built yet. Run once:\n  cd web\n  npm install\n  npm run build")
     url = f"http://127.0.0.1:{PORT}"
+    with socket.socket() as probe:
+        if probe.connect_ex(("127.0.0.1", PORT)) == 0:      # started twice: just show the one that runs
+            print(f"The panel is already open at {url}")
+            if not args.no_browser:
+                webbrowser.open(url)
+            return
     print(f"AlphaLab control panel: {url}   (Ctrl+C closes the panel; trading continues in the engine)")
+    print("The trading engine was started and keeps running after you close this." if keeper.start()
+          else "The trading engine is already running.")
+    print("To stop trading completely: python -m alphalab.engine --stop")
+    threading.Thread(target=keeper.watch, daemon=True).start()
     if not args.no_browser:
         threading.Timer(1.0, webbrowser.open, [url]).start()
     uvicorn.run(app, host="127.0.0.1", port=PORT, log_level="warning")

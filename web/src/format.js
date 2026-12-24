@@ -31,6 +31,7 @@ export const dateTime = (t) => (t ? full.format(new Date(t)) : NONE);
 
 export function duration(ms) {
   const minutes = Math.max(0, Math.floor(ms / 60_000));
+  if (minutes >= 2880) return `${Math.floor(minutes / 1440)} days`;
   return minutes < 60 ? `${minutes}m` : `${Math.floor(minutes / 60)}h ${String(minutes % 60).padStart(2, "0")}m`;
 }
 

@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
+import { RotateCcw } from "lucide-react";
 import { usePoll } from "../api.js";
 import { EquityChart } from "../charts.jsx";
-import { coin, dateTime, duration, num, pct, price, timeSeconds, tone } from "../format.js";
+import { coin, dateTime, num, pct, price, timeSeconds, tone } from "../format.js";
 import { ActionButton, Dialog, Empty, Money, Panel, useApp, Who } from "../ui.jsx";
 import { Leaderboard, LuckWarning } from "./shared.jsx";
 
@@ -41,9 +42,9 @@ function Account({ a, running, hidden }) {
 
 export default function Overview() {
   const { live, setup } = useApp();
-  const { engine, session, accounts, hidden, now } = live.data;
+  const { engine, session, accounts, hidden } = live.data;
   const results = usePoll(session && `results/${session.id}`, session?.status === "running" ? 10_000 : 0);
-  const [ending, setEnding] = useState(false);
+  const [resetting, setResetting] = useState(false);
   const running = session?.status === "running";
   const quotes = Object.values(engine.quotes);
   const newest = quotes.length ? Math.max(...quotes.map((q) => new Date(q.received_at))) : null;
@@ -62,19 +63,18 @@ export default function Overview() {
       </p>
 
       {!session ? (
-        <Panel><Empty>No sessions yet. <a href="#/new">Start your first session</a></Empty></Panel>
+        <Panel><Empty>Trading opens by itself as soon as live prices arrive.</Empty></Panel>
       ) : (
         <>
           <div className="page-title">
             <div>
-              <h1>Session {session.id}</h1>
+              <h1>Accounts</h1>
               <p className="muted">
-                {running ? `Started ${dateTime(session.started_at)} IST, decisions every ${session.decision_minutes} min`
-                  : `Finished ${dateTime(session.ended_at)} IST after ${duration(new Date(session.ended_at) - new Date(session.started_at))}`}
+                {running ? `Since ${dateTime(session.started_at)} IST. Agents decide every ${session.decision_minutes} minutes.`
+                  : `Final values of ${dateTime(session.ended_at)} IST. A new round opens as soon as live prices arrive.`}
               </p>
             </div>
-            {running ? <button type="button" className="button" onClick={() => setEnding(true)}>End session</button>
-              : <a className="button primary" href="#/new">New session</a>}
+            {running && <button type="button" className="button" onClick={() => setResetting(true)}><RotateCcw size={16} />Reset money</button>}
           </div>
           <div className="accounts">{accounts.map((a) => <Account key={a.name} a={a} running={running} hidden={hidden} />)}</div>
           {results.data && (
@@ -91,11 +91,11 @@ export default function Overview() {
           <p className="muted small">“Today” starts at 05:30 IST (00:00 UTC), when the daily loss limit resets.</p>
         </>
       )}
-      {ending && (
-        <Dialog title={`End session ${session.id}?`} onClose={() => setEnding(false)}
-          actions={<ActionButton kind="stop_session" done="Session ended" className="danger" onDone={() => setEnding(false)}>End session</ActionButton>}>
-          <p>It has run for {duration(new Date(now) - new Date(session.started_at))}. Waiting orders are cancelled and open positions are valued at the
-            current bid minus the fee. An ended session can't be continued.</p>
+      {resetting && (
+        <Dialog title="Reset everyone's money?" onClose={() => setResetting(false)}
+          actions={<ActionButton kind="reset" done={`Everyone is back to ${num(setup.starting_cash, 0)} USDT`} className="danger" onDone={() => setResetting(false)}>Reset money</ActionButton>}>
+          <p>You and all agents go back to {num(setup.starting_cash, 0)} USDT with no positions, and trading carries on straight away. Waiting orders are cancelled.</p>
+          <p className="muted">The results so far stay in History. You can't go back to the old positions.</p>
         </Dialog>
       )}
     </>

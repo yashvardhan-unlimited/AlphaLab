@@ -55,8 +55,6 @@ progress::-webkit-progress-bar { background: var(--line); }
 progress::-webkit-progress-value { background: var(--accent); }
 progress::-moz-progress-bar { background: var(--accent); }
 main { max-width: 1440px; padding: 24px 28px 64px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; }
-.narrow { max-width: 760px; display: grid; gap: 18px; justify-items: stretch; }
-.narrow > .button { justify-self: start; }
 .page-title { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
 .page-title > div:first-child { display: flex; align-items: baseline; gap: 4px 14px; flex-wrap: wrap; }
 .spaced { margin-top: 20px; }
@@ -67,6 +65,7 @@ main { max-width: 1440px; padding: 24px 28px 64px; display: grid; grid-template-
 .aside { color: var(--ink-2); font-size: 13px; }
 .empty { color: var(--ink-2); padding: 14px 0; }
 .note { padding: 10px 14px; border-radius: 6px; background: var(--accent-soft); }
+.with-button { display: flex; align-items: center; justify-content: space-between; gap: 10px 20px; flex-wrap: wrap; }
 .note.warn { background: var(--warn-soft); color: var(--warn-ink); }
 .note.bad { background: var(--down-soft); color: var(--down); }
 
@@ -161,14 +160,6 @@ textarea::placeholder { color: var(--ink-2); }
 .input i { padding-right: 10px; font-style: normal; font-size: 13px; color: var(--ink-2); white-space: nowrap; }
 .field { display: grid; gap: 6px; }
 .field > span:first-child { font-size: 14px; font-weight: 500; }
-.fields { display: flex; flex-wrap: wrap; gap: 18px 32px; align-items: start; }
-.fields label.field { width: 200px; }
-.choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 4px 20px; }
-.choice { display: flex; gap: 12px; align-items: flex-start; padding: 8px 0; cursor: pointer; }
-.choice input { margin-top: 3px; }
-.choice > span { display: grid; }
-.choice .who { font-weight: 500; }
-.choice small { color: var(--ink-2); }
 
 /* trade */
 .tabs { display: flex; gap: 4px; overflow-x: auto; border-bottom: 1px solid var(--line); }

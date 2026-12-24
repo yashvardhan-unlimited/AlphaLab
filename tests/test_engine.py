@@ -337,11 +337,76 @@ def test_restart_refuses_if_settings_changed_during_a_session(rig):
         rig.new_engine()
 
 
-def test_status_row_and_second_engine_is_refused(rig):
+def test_status_row_and_only_one_engine_per_database(rig, tmp_path):
     rig.quote_all("2026-12-24 10:00:00")
     rig.e.save_status("running", utc("2026-12-24 10:00:01"))
     s = ledger.load_engine_status(rig.conn)
     assert s["quotes"]["BTCUSDT"]["bid"] == 99.99 and s["blockers"]["BTCUSDT"] is None
-    with pytest.raises(RuntimeError, match="another engine"):
-        rig.new_engine().refuse_second_engine(utc("2026-12-24 10:00:05"))
-    rig.new_engine().refuse_second_engine(utc("2026-12-24 10:00:30"))      # old status: the other one is gone
+    first = ledger.engine_lock(tmp_path / "x.db")
+    assert first and ledger.engine_lock(tmp_path / "x.db") is None and ledger.engine_lock(tmp_path / "y.db")
+    first.close()                                                          # that engine ended, or crashed
+    assert ledger.engine_lock(tmp_path / "x.db")
+
+
+def always_on(rig):
+    rig.e = Engine(rig.cfg, rig.conn, FakeExchange(), connect=lambda *a, **k: None, clock=rig.clock, always_on=True)
+    rig.e.connected, rig.e.clock_offset_ms = True, 0.0
+    return rig
+
+
+def test_trading_opens_by_itself_for_everyone_and_never_ends(rig):
+    always_on(rig).tick("2026-12-24 10:00:00")
+    assert rig.e.session is None                                           # no prices yet: nothing to trade on
+    rig.quote_all("2026-12-24 10:00:01")
+    rig.tick("2026-12-24 10:00:02")
+    assert rig.e.session["planned_end"] is None
+    assert {HUMAN, "Hold BTC", "Equal-weight hold", "Mean reversion", "random-000"} <= rig.e.parts.keys()
+    rig.quote_all("2027-01-24 10:00:01")                                   # a month later
+    rig.tick("2027-01-24 10:00:02")
+    assert rig.e.session["id"] == 1
+    status, _ = rig.human("2027-01-24 10:00:03", symbol="ETHUSDT", side="BUY", amount_usdt=100.0, stop_loss_pct=3.0)
+    assert status == "done"
+
+
+def test_reset_gives_everyone_the_original_money_and_keeps_the_old_results(rig):
+    always_on(rig).quote_all("2026-12-24 10:00:00")
+    rig.tick("2026-12-24 10:00:01")
+    rig.human("2026-12-24 10:01:00", symbol="ETHUSDT", side="BUY", amount_usdt=1000.0, stop_loss_pct=5.0)
+    rig.quote_all("2026-12-24 10:01:00.300")
+    old = rig.fills(HUMAN)
+    assert old and rig.e.portfolios[HUMAN].cash < 10_000
+    rig.command("pause_all", {}, "2026-12-24 10:01:05")
+    assert rig.command("reset", {}, "2026-12-24 10:02:00", tick_at="2026-12-24 10:01:09")[0] == "done"
+    assert rig.e.session["id"] == 2 and not rig.e.session["paused"]
+    assert all(p.cash == 10_000 and not p.qty for p in rig.e.portfolios.values()) and not rig.e.stops["ETHUSDT"]
+    assert rig.fills(HUMAN) == old                                         # history is never deleted
+    assert rig.conn.execute("SELECT status FROM sessions ORDER BY id").fetchall() == [("ended",), ("running",)]
+
+
+def test_reset_waits_for_live_prices(rig):
+    always_on(rig).quote_all("2026-12-24 10:00:00")
+    rig.tick("2026-12-24 10:00:01")
+    assert rig.command("reset", {}, "2026-12-24 10:05:00")[0] == "new"     # prices are 5 minutes old
+    assert rig.e.session["id"] == 1
+    rig.quote_all("2026-12-24 10:05:01")
+    rig.tick("2026-12-24 10:05:02")
+    assert rig.e.session["id"] == 2
+
+
+def test_changed_rules_need_a_fresh_start(rig):
+    rig.start([HUMAN])
+    rig.human("2026-12-24 10:01:00", symbol="ETHUSDT", side="BUY", kind="limit", limit_price=40.0,
+              amount_usdt=500.0, stop_loss_pct=3.0)
+    rig.cfg.slippage_bps = 0
+    with pytest.raises(RuntimeError, match="--reset"):
+        rig.new_engine()
+    ledger.close_unfinished_session(rig.conn)                              # what --reset does first
+    assert rig.new_engine().session is None
+    assert rig.orders(HUMAN)[-1][2:] == ("cancelled", "money was reset")
+
+
+def test_stop_command_stops_once(rig):
+    ledger.add_command(rig.conn, "stop_engine", {}, created_at=utc("2026-12-24 10:00:00"))
+    with pytest.raises(KeyboardInterrupt):
+        rig.tick("2026-12-24 10:00:01")
+    rig.tick("2026-12-24 10:00:02")                                        # not again after the next start

@@ -23,8 +23,8 @@ function Report({ id }) {
       </Panel>
       <Panel title="Best and worst closed trades" aside={
         <button type="button" className="button small" onClick={() => downloadTrades(id).catch((e) => toast(false, "Export failed", e.message))}><Download size={14} />Export {r.fills} trades (CSV)</button>}>
-        {r.hidden && <Note>Only your own trades are shown while you trade in this session.</Note>}
-        <Table rows={r.best_worst} empty="No closed trades in this session." columns={[
+        {r.hidden && <Note>Only your own trades are shown while this round is running.</Note>}
+        <Table rows={r.best_worst} empty="No closed trades in this round." columns={[
           { key: "participant", label: "Participant", render: (t) => <Who name={t.participant} /> },
           { key: "which", label: "", render: (t) => (t.which === "best" ? "Best" : "Worst") },
           { key: "symbol", label: "Coin", render: (t) => coin(t.symbol) },
@@ -35,7 +35,7 @@ function Report({ id }) {
           { key: "sell_reason", label: "Why sold", wide: true },
         ]} />
       </Panel>
-      <Panel title="Rules of this session">
+      <Panel title="Rules of this round">
         <dl className="summary">
           <div><dt>Coins</dt><dd>{rules.symbols.map(coin).join(", ")}</dd></div>
           <div><dt>Decisions</dt><dd>Every {rules.decision_minutes} minutes</dd></div>
@@ -50,7 +50,7 @@ function Report({ id }) {
 const Compared = ({ id }) => {
   const { data } = usePoll(`results/${id}`, 0);
   return data && (
-    <Panel title={`Session ${id}`}>
+    <Panel title={`Round ${id}`}>
       <Table rows={data.board} rowKey={(r) => r.name} columns={[
         { key: "name", label: "Participant", render: (r) => <Who name={r.name} version={r.version} /> },
         { key: "return_pct", label: "Return", num: true, render: (r) => <span className={tone(r.return_pct)}>{pct(r.return_pct)}</span> },
@@ -74,10 +74,11 @@ export default function History({ detail }) {
   return (
     <>
       <h1>History</h1>
-      <Panel title="Sessions" aside="Tick up to 3 to compare">
-        <Table rows={list} rowKey={(s) => s.id} empty="No sessions yet." columns={[
-          { key: "cmp", label: "", render: (s) => <input type="checkbox" aria-label={`Compare session ${s.id}`} checked={compare.includes(s.id)} onChange={() => flip(s.id)} /> },
-          { key: "id", label: "Session", render: (s) => <a href={`#/history/${s.id}`} aria-current={s.id === id ? "true" : undefined}>Session {s.id}</a> },
+      <p className="muted">Each reset closes one round and starts the next.</p>
+      <Panel title="Rounds" aside="Tick up to 3 to compare">
+        <Table rows={list} rowKey={(s) => s.id} empty="No rounds yet." columns={[
+          { key: "cmp", label: "", render: (s) => <input type="checkbox" aria-label={`Compare round ${s.id}`} checked={compare.includes(s.id)} onChange={() => flip(s.id)} /> },
+          { key: "id", label: "Round", render: (s) => <a href={`#/history/${s.id}`} aria-current={s.id === id ? "true" : undefined}>Round {s.id}</a> },
           { key: "started_at", label: "Started (IST)", render: (s) => dateTime(s.started_at) },
           { key: "length", label: "Length", num: true, render: span },
           { key: "decision_minutes", label: "Decides every", num: true, render: (s) => `${s.decision_minutes} min` },
@@ -86,19 +87,19 @@ export default function History({ detail }) {
         ]} />
       </Panel>
       {compare.length > 1 && <div className="compare">{compare.map((n) => <Compared key={n} id={n} />)}</div>}
-      {id && <><h1 className="spaced">Session {id} report</h1><Report key={id} id={id} /></>}
-      <h1 className="spaced">All finished sessions</h1>
+      {id && <><h1 className="spaced">Round {id} report</h1><Report key={id} id={id} /></>}
+      <h1 className="spaced">All finished rounds</h1>
       <Panel title="Per participant and version">
         {across.data?.length ? <Table rows={across.data} rowKey={(r) => r.name + r.version} columns={[
           { key: "name", label: "Participant", render: (r) => <Who name={r.name} version={r.version} /> },
-          { key: "sessions", label: "Sessions", num: true },
+          { key: "sessions", label: "Rounds", num: true },
           { key: "hours", label: "Hours", num: true, render: (r) => num(r.hours, 1) },
           { key: "closed", label: "Closed trades", num: true },
           { key: "avg_return_pct", label: "Average return", num: true, render: (r) => pct(r.avg_return_pct) },
           { key: "std_return_pct", label: "Spread (std dev)", num: true, render: (r) => (r.std_return_pct === null ? "–" : `${num(r.std_return_pct)}%`) },
           { key: "worst_drawdown_pct", label: "Worst drawdown", num: true, render: (r) => pct(r.worst_drawdown_pct) },
           { key: "avg_vs_btc_pct", label: "Average vs Hold BTC", num: true, render: (r) => pct(r.avg_vs_btc_pct) },
-        ]} /> : <Empty>Appears after the first finished session.</Empty>}
+        ]} /> : <Empty>Appears after the first reset.</Empty>}
         <p className="muted small">Different versions are never mixed.</p>
       </Panel>
       <Panel title="Log of your actions">

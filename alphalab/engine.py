@@ -10,8 +10,14 @@ It is the live data collector (collect.py) plus trading:
 It is the ONLY writer of portfolios. Everything is in SQLite, so a restart continues the session
 without losing money or repeating a decision.
 
-Run:  .venv\\Scripts\\python -m alphalab.engine                      runs until Ctrl+C
-      .venv\\Scripts\\python -m alphalab.engine --new-session 1h     start a session, then run
+Trading never ends by itself: if nothing is running, the engine opens a session for everyone with no end
+time. "Reset" closes it (it stays in History) and opens a new one with the original money.
+
+The control panel starts this process. By hand:
+      .venv\\Scripts\\python -m alphalab.engine              run until Ctrl+C
+      .venv\\Scripts\\python -m alphalab.engine --stop       ask the running engine to stop
+      .venv\\Scripts\\python -m alphalab.engine --reset      start with fresh money (needed after changing rules)
+      .venv\\Scripts\\python -m alphalab.engine --new-session 1h     one session with an end time (experiments)
 """
 import argparse
 import json
@@ -97,8 +103,9 @@ def known_agents(cfg: CryptoConfig) -> dict[str, Agent]:
 
 
 class Engine(Collector):
-    def __init__(self, cfg: CryptoConfig, conn, provider, connect=None, sleep=None, clock=utc_now):
-        super().__init__(cfg, conn, provider, connect=connect, sleep=sleep or time.sleep)
+    def __init__(self, cfg: CryptoConfig, conn, provider, connect=None, sleep=None, clock=utc_now, always_on=False):
+        super().__init__(cfg, conn, provider, connect=connect, sleep=sleep or self.wait)
+        self.always_on = always_on      # keep a session without an end time open for everyone
         ledger.init(conn)
         self.clock = clock
         self.costs = Costs(cfg.fees.taker_rate, cfg.slippage_bps)
@@ -162,7 +169,7 @@ class Engine(Collector):
                 changed.append(name)
         if changed:
             raise RuntimeError(f"config.yaml changed while session #{sid} is still running ({', '.join(changed[:5])}). "
-                               "Undo the change, let the session end, then edit the settings.")
+                               "Undo the change, or start fresh with: python -m alphalab.engine --reset")
 
     @property
     def rules(self) -> dict[str, tuple]:
@@ -392,8 +399,26 @@ class Engine(Collector):
     def all_fresh(self, now: datetime) -> bool:
         return all(self.trading_blocker(s, now) is None for s in self.cfg.symbols)
 
+    def equity_interval(self, now: datetime) -> timedelta:
+        """Every minute on the first day, then every 5 minutes, so months of trading stay quick to read."""
+        return timedelta(minutes=1 if now - self.session["started_at"] < timedelta(days=1) else 5)
+
+    def open_session(self, now: datetime) -> str:
+        """Everyone, the original money, no end time."""
+        everyone = [HUMAN] + [a.name for a in baseline_agents(self.cfg)] + [RANDOM_GROUP]
+        return self.start_session(StartSession(participants=everyone), now)
+
+    def wait(self, seconds: float) -> None:
+        """While reconnecting, keep telling the panel that the engine is alive (and that prices are not)."""
+        until = time.monotonic() + seconds
+        while time.monotonic() < until:
+            self.save_status("running", utc_now())
+            time.sleep(min(1.0, max(0.0, until - time.monotonic())))
+
     def tick(self, now: datetime) -> None:
         self.process_commands(now)
+        if self.session is None and self.always_on and self.cfg.fees.confirmed_by_user and self.all_fresh(now):
+            print(f"{fmt_ist(now)} | {self.open_session(now)}", flush=True)
         if self.session is None:
             return
         self.expire_orders(now)
@@ -405,7 +430,7 @@ class Engine(Collector):
             cycle_at = self.next_cycle
             self.next_cycle += self.session["every"] * max(1, math.ceil((now - cycle_at) / self.session["every"]))
             self.run_cycle(cycle_at)
-        if (self.last_equity_at is None or now - self.last_equity_at >= timedelta(minutes=1)) and self.all_fresh(now):
+        if (self.last_equity_at is None or now - self.last_equity_at >= self.equity_interval(now)) and self.all_fresh(now):
             self.record_equity(now)
 
     def periodic(self, now: datetime) -> None:
@@ -423,20 +448,13 @@ class Engine(Collector):
             "quotes": {s: {"bid": q.bid, "ask": q.ask, "received_at": iso(q.received_at)}
                        for s, q in self.latest.items()}})
 
-    def refuse_second_engine(self, now: datetime) -> None:
-        """Two engines on one database would both act on the same orders."""
-        s = ledger.load_engine_status(self.conn)
-        if s and s["state"] == "running" and now - s["ts"] < timedelta(seconds=10):
-            raise RuntimeError("another engine is already running on this database "
-                               "(if it just crashed, wait 10 seconds and try again)")
-
     def run(self, seconds: float | None = None) -> None:
-        self.refuse_second_engine(utc_now())
         self.save_status("starting", utc_now())   # filling history can take a minute
         try:
             super().run(seconds)
-        finally:
-            self.save_status("stopped", utc_now())
+        except KeyboardInterrupt:                 # Ctrl+C or --stop
+            print("Engine stopped. Trading continues from here when it starts again.", flush=True)
+        self.save_status("stopped", utc_now())    # not reached after a crash: then the panel restarts the engine
 
     # ---------- sessions ----------
 
@@ -514,6 +532,11 @@ class Engine(Collector):
                 result, status = f"refused after waiting {COMMAND_WAIT.seconds}s: {e}", "failed"
             except Exception as e:
                 result, status = f"refused: {e}", "failed"
+            except KeyboardInterrupt:
+                with self.conn:                   # mark it done first, or the next start would stop again
+                    self.conn.execute("UPDATE commands SET status='done', result='engine stopped', processed_at=? "
+                                      "WHERE id=?", (iso(now), cid))
+                raise
             with self.conn:
                 self.conn.execute("UPDATE commands SET status=?, result=?, processed_at=? WHERE id=?",
                                   (status, result, iso(now), cid))
@@ -524,6 +547,14 @@ class Engine(Collector):
             return "logged"  # panel-only actions (e.g. revealing agent decisions) are just recorded
         if kind == "start_session":
             return self.start_session(StartSession(**payload), now)
+        if kind == "stop_engine":
+            raise KeyboardInterrupt
+        if kind == "reset":
+            if not self.all_fresh(now):
+                raise NotReady("prices are not live, so the old positions can't be valued")
+            if self.session:
+                self.end_session(now)
+            return "everyone is back to the original money: " + self.open_session(now)
         if self.session is None:
             raise ValueError("no running session")
         sid = self.session["id"]
@@ -591,20 +622,35 @@ def main() -> None:
     ap.add_argument("--decision-minutes", type=int)
     ap.add_argument("--no-human", action="store_true")
     ap.add_argument("--seconds", type=float, help="stop the engine after this many seconds")
+    ap.add_argument("--reset", action="store_true", help="close the running session and start with fresh money")
+    ap.add_argument("--stop", action="store_true", help="ask the running engine to stop")
     args = ap.parse_args()
     cfg = load_config().crypto
     conn = store.connect(cfg.db_path)
     ledger.init(conn)
+    lock = ledger.engine_lock(cfg.db_path)        # held until this process ends
+    if args.stop:
+        if lock:
+            print("No engine is running.")
+        else:
+            ledger.add_command(conn, "stop_engine", {})
+            print("Asked the engine to stop.")
+        return
+    if lock is None:
+        print("An engine is already running on this database.")
+        return
+    conn.execute("UPDATE commands SET status='failed', result='the engine was not running' "
+                 "WHERE status='new' AND kind NOT IN ('pause_all', 'ui_reveal_agents', 'ui_export_csv')")
+    conn.commit()                                 # a click from hours ago must not act now
+    if args.reset:
+        ledger.close_unfinished_session(conn)
     if args.new_session:
         units = {"m": 1, "h": 60}
         minutes = None if args.new_session == "forever" else int(args.new_session[:-1]) * units[args.new_session[-1]]
         who = ([] if args.no_human else [HUMAN]) + [a.name for a in baseline_agents(cfg)] + [RANDOM_GROUP]
         ledger.add_command(conn, "start_session", {"participants": who, "minutes": minutes,
                                                    "decision_minutes": args.decision_minutes})
-    try:
-        Engine(cfg, conn, BinanceProvider(cfg.rest_url)).run(args.seconds)
-    except KeyboardInterrupt:
-        print("Engine stopped. The session stays 'running' and continues when the engine restarts.")
+    Engine(cfg, conn, BinanceProvider(cfg.rest_url), always_on=not args.new_session).run(args.seconds)
 
 
 if __name__ == "__main__":

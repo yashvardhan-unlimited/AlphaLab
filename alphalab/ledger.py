@@ -6,9 +6,11 @@ and the fills table. So a restart can never lose or double-count money, and
 """
 import hashlib
 import json
+import sqlite3
 import subprocess
 from dataclasses import dataclass, field
 from datetime import datetime
+from pathlib import Path
 
 from alphalab.calendars import UTC
 from alphalab.config import ROOT
@@ -84,11 +86,37 @@ CREATE TABLE IF NOT EXISTS engine_status (           -- one row, rewritten every
     id INTEGER PRIMARY KEY CHECK (id = 1), ts TEXT NOT NULL,
     state TEXT NOT NULL CHECK (state IN ('starting', 'running', 'stopped')), content TEXT NOT NULL
 );
+CREATE INDEX IF NOT EXISTS fills_by_participant ON fills (session_id, participant);
+CREATE INDEX IF NOT EXISTS orders_by_participant ON orders (session_id, participant);
+CREATE INDEX IF NOT EXISTS new_commands ON commands (status) WHERE status = 'new';
 """
 
 
 def init(conn) -> None:
     conn.executescript(SCHEMA)
+
+
+def engine_lock(db_path: str):
+    """Only one engine may trade on a database. Returns the held lock, or None if another engine has it.
+    It is an exclusive lock on a tiny side file, which the operating system releases even after a crash."""
+    path = Path(db_path)
+    lock = sqlite3.connect(f"{path if path.is_absolute() else ROOT / path}.lock", timeout=0, isolation_level=None)
+    try:
+        lock.execute("BEGIN EXCLUSIVE")
+        return lock
+    except sqlite3.OperationalError:
+        lock.close()
+        return None
+
+
+def close_unfinished_session(conn) -> None:
+    """End a running session at its last recorded values (used when its rules can no longer be continued)."""
+    with conn:
+        for (sid,) in conn.execute("SELECT id FROM sessions WHERE status='running'").fetchall():
+            conn.execute("UPDATE orders SET status='cancelled', status_reason='money was reset' "
+                         "WHERE session_id=? AND status='pending'", (sid,))
+            conn.execute("UPDATE sessions SET status='ended', ended_at=COALESCE((SELECT MAX(ts) FROM equity "
+                         "WHERE session_id=?), started_at) WHERE id=?", (sid, sid))
 
 
 def git_commit() -> str | None:

@@ -9,9 +9,10 @@ python -m venv .venv
 .venv\Scripts\python -m pytest                          # run tests
 cd web; npm install; npm run build; cd ..               # build the interface (needs Node.js; again after changing web/src)
 
-# crypto (active): two terminals. Closing the browser or the panel never stops trading.
-.venv\Scripts\python -m alphalab.engine                 # 1. trading engine (includes the data collector)
-.venv\Scripts\python -m alphalab.web                    # 2. control panel: opens http://127.0.0.1:8600 (this machine only)
+# crypto (active): one command. Or double-click start.bat
+.venv\Scripts\python -m alphalab.web                    # opens http://127.0.0.1:8600 (this machine only) and starts trading
+.venv\Scripts\python -m alphalab.engine --stop          # stop trading completely (closing the panel does not)
+.venv\Scripts\python -m alphalab.engine --reset         # after changing rules in config.yaml: start with fresh money
 
 # without the panel
 .venv\Scripts\python -m alphalab.engine --new-session 1h   # start a session (Human + baselines + random agents)
@@ -23,10 +24,13 @@ cd web; npm install; npm run build; cd ..               # build the interface (n
 .venv\Scripts\python scripts\nse_update_data.py
 ```
 
-Settings live in `config.yaml` (don't edit it during a session: the engine refuses to continue one with changed
-rules). Restart the engine and panel after changing code or settings. Data goes to `data/` (not in git). Times are stored in UTC and shown in IST.
+Trading runs until you stop it. While the computer sleeps or is off nothing trades; it continues afterwards. **Reset
+money** in the panel puts everyone back to the original amount; earlier results stay in History.
 
-To try things without touching the real database, set another one in both terminals first:
+Settings live in `config.yaml`. After changing one: `--stop`, then `--reset`, because a round can't continue with
+different rules. After changing code: `--stop`, then start the panel again. Data goes to `data/` (not in git). Times are stored in UTC and shown in IST.
+
+To try things without touching the real database, set another one in the terminal first:
 `$env:ALPHALAB_DB = "data/smoke.db"`.
 
 The interface is a React app in `web/src`. `alphalab/web.py` serves it, reads the database, and passes your clicks to the engine.

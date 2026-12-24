@@ -135,6 +135,16 @@ def test_without_an_engine_only_pausing_is_accepted(session, api):
     assert api.post("/api/commands", json={"kind": "pause_all"}).status_code == 200
 
 
+def test_the_panel_starts_an_engine_only_if_none_runs(rig, monkeypatch):
+    started = []
+    monkeypatch.setattr(web.subprocess, "Popen", lambda *a, **k: started.append(a[0]))
+    monkeypatch.setattr(web, "ROOT", web.ROOT.__class__(web.cfg().db_path).parent)          # log goes to the temp folder
+    lock = ledger.engine_lock(web.cfg().db_path)
+    assert web.EngineKeeper().start() is False and not started
+    lock.close()
+    assert web.EngineKeeper().start() is True and started[0][-1] == "alphalab.engine"
+
+
 def test_other_websites_and_host_names_are_refused(session, api):
     n = len(commands(session.conn))
     assert api.post("/api/commands", json={"kind": "pause_all"}, headers={"X-AlphaLab": ""}).status_code == 403

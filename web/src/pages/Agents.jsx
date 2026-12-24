@@ -37,7 +37,7 @@ function Detail({ name, running, minTrades }) {
       {a.hidden ? (
         <Panel className="hidden-panel">
           <EyeOff size={22} />
-          <div><h2>Hidden while you trade</h2><p>Positions and decisions stay out of sight so they don't influence you. If you reveal them, your later trades in this session are marked as assisted.</p></div>
+          <div><h2>Hidden while you trade</h2><p>Positions and decisions stay out of sight so they don't influence you. If you reveal them, your later trades are marked as assisted until the next reset.</p></div>
           <ActionButton kind="ui_reveal_agents" payload={{ participant: name }} done="Agents revealed" onDone={reload}>Reveal agents</ActionButton>
         </Panel>
       ) : (
@@ -77,12 +77,12 @@ function Detail({ name, running, minTrades }) {
           {Object.entries(a.settings).map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{Array.isArray(v) ? v.join(", ") : String(v)}</dd></div>)}
           <div><dt>Code version</dt><dd>{a.git_commit}</dd></div>
         </dl>
-        <p className="muted small">To change these, end the session, edit config.yaml and restart the engine. The next session gets a new version; old ones never change.</p>
+        <p className="muted small">To change these, stop the engine, edit config.yaml and start the engine with --reset. The agent then gets a new version; old ones never change.</p>
       </Panel>
       {closing && (
         <Dialog title={`Close ${name} and stop it?`} onClose={() => setClosing(false)}
           actions={<ActionButton kind="close_and_stop" payload={{ participant: name }} done={`${name} is closing its positions and has stopped`} className="danger" onDone={() => { setClosing(false); reload(); }}>Close all and stop</ActionButton>}>
-          <p>This sells everything it holds at the current bid and stops it for the rest of the session. It can't be resumed.</p>
+          <p>This sells everything it holds at the current bid and stops it until the next reset. It can't be resumed before that.</p>
         </Dialog>
       )}
     </div>
@@ -94,7 +94,7 @@ export default function Agents({ detail }) {
   const { session } = live.data;
   const { data: agents } = usePoll("agents", 5000);
   if (!agents) return <p className="muted">Loading…</p>;
-  if (!agents.length) return <><h1>Agents</h1><Panel><Empty>No agents in the current session.</Empty></Panel></>;
+  if (!agents.length) return <><h1>Agents</h1><Panel><Empty>Agents appear when trading opens.</Empty></Panel></>;
   const named = agents.filter((a) => a.kind !== "random"), random = agents.filter((a) => a.kind === "random");
   const name = agents.some((a) => a.name === detail) ? detail : agents[0].name;
   const link = (n) => `#/agents/${encodeURIComponent(n)}`;
