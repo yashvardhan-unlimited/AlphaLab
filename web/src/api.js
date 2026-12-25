@@ -1,15 +1,20 @@
 // Talking to the local Python server (alphalab/web.py).
 import { useCallback, useEffect, useState } from "react";
 
+const NOT_RUNNING = "The panel's server is not running. Double-click start.bat; this page then reconnects by itself.";
+
 async function request(path, options) {
   let response;
   try {
     response = await fetch(`/api/${path}`, options);
   } catch {
-    throw new Error("The panel's server is not running. Start it again: python -m alphalab.web");
+    throw new Error(NOT_RUNNING);
   }
   if (!response.ok) {
-    const body = await response.json().catch(() => ({}));
+    const text = await response.text();
+    if (!text) throw new Error(NOT_RUNNING); // `npm run dev` answers with an empty error when it can't reach the server
+    let body = {};
+    try { body = JSON.parse(text); } catch { /* not JSON: show the status below */ }
     throw new Error(typeof body.detail === "string" ? body.detail : `Request failed (${response.status})`);
   }
   return response;
@@ -36,8 +41,10 @@ export function usePoll(path, ms) {
     try {
       const data = await get(path);
       setState({ path, data, error: null });
+      return true;
     } catch (error) {
       setState((old) => ({ path, data: old.path === path ? old.data : null, error }));
+      return false;
     }
   }, [path]);
 
@@ -45,8 +52,8 @@ export function usePoll(path, ms) {
     let timer;
     let stopped = false;
     const loop = async () => {
-      if (!document.hidden) await load();
-      if (!stopped && ms) timer = setTimeout(loop, ms);
+      const failed = !document.hidden && (await load()) === false;
+      if (!stopped && (ms || failed)) timer = setTimeout(loop, failed ? Math.min(ms || 3000, 3000) : ms);
     };
     loop();
     const onShow = () => !document.hidden && load();

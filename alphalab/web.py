@@ -19,6 +19,7 @@ from contextlib import closing
 from datetime import datetime, timedelta
 from typing import Literal
 
+import httpx
 import pandas as pd
 import uvicorn
 from fastapi import FastAPI, HTTPException, Request, Response
@@ -87,6 +88,7 @@ class EngineKeeper:
 
 
 keeper = EngineKeeper()
+server: uvicorn.Server | None = None      # set by main()
 
 
 @app.middleware("http")
@@ -442,6 +444,17 @@ def start_engine():
     return {"started": keeper.start()}
 
 
+@app.post("/api/quit")
+def quit_panel():
+    """Used by --stop: trading and this server both end."""
+    with db() as conn:
+        if ledger.load_engine_status(conn):
+            ledger.add_command(conn, "stop_engine", {})
+    if server:
+        server.should_exit = True
+    return {"ok": True}
+
+
 @app.get("/api/commands/{cid}")
 def command_result(cid: int):
     """What the engine did with it; for an order also whether it has filled yet."""
@@ -470,7 +483,18 @@ if DIST.exists():
 def main() -> None:
     ap = argparse.ArgumentParser(description="AlphaLab control panel (paper trading, this machine only)")
     ap.add_argument("--no-browser", action="store_true", help="don't open the browser")
+    ap.add_argument("--stop", action="store_true", help="stop the panel and the trading engine")
     args = ap.parse_args()
+    if sys.stdout is None:                      # started by start.bat, without a window
+        (ROOT / "logs").mkdir(exist_ok=True)
+        sys.stdout = sys.stderr = open(ROOT / "logs" / "web.log", "a", encoding="utf-8", buffering=1)
+    if args.stop:
+        try:
+            httpx.post(f"http://127.0.0.1:{PORT}/api/quit", headers={"X-AlphaLab": "1"}).raise_for_status()
+            print("Stopping the panel and the trading engine.")
+        except httpx.ConnectError:
+            print("The panel is not running. To stop only the engine: python -m alphalab.engine --stop")
+        return
     if not DIST.exists():
         raise SystemExit("The interface is not built yet. Run once:\n  cd web\n  npm install\n  npm run build")
     url = f"http://127.0.0.1:{PORT}"
@@ -487,7 +511,9 @@ def main() -> None:
     threading.Thread(target=keeper.watch, daemon=True).start()
     if not args.no_browser:
         threading.Timer(1.0, webbrowser.open, [url]).start()
-    uvicorn.run(app, host="127.0.0.1", port=PORT, log_level="warning")
+    global server
+    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=PORT, log_level="warning"))
+    server.run()
 
 
 if __name__ == "__main__":

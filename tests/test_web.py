@@ -135,6 +135,12 @@ def test_without_an_engine_only_pausing_is_accepted(session, api):
     assert api.post("/api/commands", json={"kind": "pause_all"}).status_code == 200
 
 
+def test_quit_stops_the_engine_too(api, rig):
+    rig.e.save_status("running", rig.clock())
+    assert api.post("/api/quit").status_code == 200
+    assert rig.conn.execute("SELECT kind FROM commands ORDER BY id DESC LIMIT 1").fetchone() == ("stop_engine",)
+
+
 def test_the_panel_starts_an_engine_only_if_none_runs(rig, monkeypatch):
     started = []
     monkeypatch.setattr(web.subprocess, "Popen", lambda *a, **k: started.append(a[0]))
