@@ -148,6 +148,23 @@ def participants(conn, sid: int) -> dict[str, dict]:
     return {r[0]: dict(zip(names, r)) for r in cur}
 
 
+def group_of(p: dict) -> str:
+    """How the panel sorts participants: you and the yardsticks, rule agents, AI agents, random agents."""
+    if p["kind"] != "agent":
+        return "random" if p["kind"] == "random" else "yardstick"
+    return "ai" if "model" in json.loads(p["settings"]) else "rules"
+
+
+def llm_state(conn, sid: int) -> dict | None:
+    """How the language model is doing in this session (None = no AI agents called it yet)."""
+    n, bad, ms, last = conn.execute("SELECT COUNT(*), COUNT(error), AVG(ms), MAX(started_at) FROM llm_calls "
+                                    "WHERE session_id=?", (sid,)).fetchone()
+    if not n:
+        return None
+    model, error = conn.execute("SELECT model, error FROM llm_calls WHERE session_id=? ORDER BY id DESC LIMIT 1", (sid,)).fetchone()
+    return {"calls": n, "failed": bad, "avg_ms": ms, "last_at": last, "model": model, "last_error": error}
+
+
 def agents_hidden(conn, session: dict) -> bool:
     """While Human is trading, the others' positions and decisions stay hidden until "Reveal" is pressed."""
     if session["status"] != "running" or HUMAN not in participants(conn, session["id"]):
@@ -226,9 +243,9 @@ def live():
             a = account(conn, session, name, status)
             if hidden and name != HUMAN:
                 a = {**a, "positions": None, "cash": None, "holdings": None}
-            out["accounts"].append({"name": name, "kind": p["kind"], "version": p["version"], "status": p["status"],
+            out["accounts"].append({"name": name, "kind": p["kind"], "group": group_of(p), "version": p["version"], "status": p["status"],
                                     "stop_exempt": bool(p["stop_exempt"]), **a})
-        out["hidden"] = hidden
+        out["hidden"], out["llm"] = hidden, llm_state(conn, session["id"])
         out["session"] = {k: session[k] for k in ("id", "status", "paused", "started_at", "planned_end", "ended_at",
                                                   "decision_minutes")}
         return out
@@ -240,6 +257,8 @@ def results(sid: int):
     with db() as conn:
         session, table = get_session(conn, sid), session_table(conn, sid, stats.leaderboard)
         curve = session_table(conn, sid, stats.equity_returns)
+        groups = {n: group_of(p) for n, p in participants(conn, sid).items()}
+    table = table.assign(group=table["name"].map(groups))
     luck = table[table["kind"] == "random"]["return_pct"]
     named = table[table["kind"] != "random"]
     random_cols = [c for c in curve.columns if c.startswith("random-")]
@@ -297,9 +316,9 @@ def agent(name: str):
             raise HTTPException(404, f"{name} is not in this session")
         p, hidden = people[name], name != HUMAN and agents_hidden(conn, session)
         table = session_table(conn, session["id"], stats.leaderboard)
-        out = {"name": name, "kind": p["kind"], "version": p["version"], "status": p["status"], "hidden": hidden,
+        out = {"name": name, "kind": p["kind"], "group": group_of(p), "version": p["version"], "status": p["status"], "hidden": hidden,
                "settings": json.loads(p["settings"] or "{}"), "git_commit": p["git_commit"],
-               "stats": rows(table[table["name"] == name])[0], "account": None, "decisions": None, "fills": None}
+               "stats": rows(table[table["name"] == name])[0], "account": None, "decisions": None, "fills": None, "llm_calls": None}
         a = account(conn, session, name, engine_status(conn))
         out["account"] = {**a, "positions": None, "cash": None, "holdings": None} if hidden else a
         if not hidden:
@@ -311,6 +330,9 @@ def agent(name: str):
                 conn, params=(session["id"], name)))
             fills = stats.load_fills(conn, session["id"])
             fills = fills[fills["participant"] == name].iloc[::-1]
+            out["llm_calls"] = rows(pd.read_sql_query(
+                "SELECT cycle_at, role, ms, answer, error FROM llm_calls WHERE session_id=? AND participant=? "
+                "ORDER BY id DESC LIMIT 12", conn, params=(session["id"], name)))
             out["fills"] = rows(fills[["filled_at", "side", "symbol", "kind", "qty", "price", "fee", "reason"]])
         return out
 
@@ -321,7 +343,7 @@ def agents():
     with db() as conn:
         session = get_session(conn)
         people = participants(conn, session["id"]).values() if session else []
-        return [{k: p[k] for k in ("name", "kind", "version", "status")} for p in people if p["name"] != HUMAN]
+        return [{**{k: p[k] for k in ("name", "kind", "version", "status")}, "group": group_of(p)} for p in people if p["name"] != HUMAN]
 
 
 @app.get("/api/sessions")

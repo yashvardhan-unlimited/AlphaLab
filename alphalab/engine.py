@@ -3,7 +3,7 @@
 It is the live data collector (collect.py) plus trading:
 - every quote: fill pending orders (first quote AFTER the order time) and check stop-losses
 - every second: run control-panel commands, expire orders that got no fresh quote, end the session on time
-- every decision interval: freeze ONE market snapshot, let each participant decide on it, turn
+- every decision interval (5 minutes; some agents skip rounds): freeze ONE market snapshot, let each participant decide on it, turn
   proposals into orders (risk-checked), and save everything
 - every minute: record each participant's value (equity curve)
 
@@ -22,6 +22,8 @@ The control panel starts this process. By hand:
 import argparse
 import json
 import math
+import queue
+import threading
 import time
 from collections import defaultdict, deque
 from dataclasses import dataclass
@@ -30,19 +32,24 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, model_validator
 
-from alphalab import ledger, store
-from alphalab.agents import Agent, View, baseline_agents, random_agents
+from alphalab import ledger, stats, store
+from alphalab.agents import Agent, Decision, View, baseline_agents, random_agents
+from alphalab.ai_agents import ai_agents
 from alphalab.binance import BinanceProvider, Quote
 from alphalab.calendars import fmt_ist
 from alphalab.collect import CAL, Collector
 from alphalab.config import CryptoConfig, load_config
 from alphalab.execution import Costs, buy_calc, holdings_value, liquidation_value, sell_calc
-from alphalab.features import add_features
+from alphalab.features import SLOW_BARS, add_features, slow_features
+from alphalab.llm import Chat, LLMError
 from alphalab.risk import EXITS, OrderRequest, RiskContext, check_order
 from alphalab.store import iso, utc_now
+from alphalab.strategies import members, strategy_agents
 
 HUMAN = "Human"
 RANDOM_GROUP = "Random agents"
+VALUE_MAX_AGE = 120                    # seconds. A calm coin's price may not change for a while; good enough to VALUE it
+AI_TOO_LATE = timedelta(minutes=10)    # an AI answer based on older prices than this is not worth having
 COMMAND_WAIT = timedelta(seconds=60)   # how long a command may wait for healthy data before failing
 
 
@@ -99,7 +106,56 @@ class PendingOrder:
 
 
 def known_agents(cfg: CryptoConfig) -> dict[str, Agent]:
-    return {a.name: a for a in baseline_agents(cfg) + random_agents(cfg)}
+    return {a.name: a for a in named_agents(cfg) + random_agents(cfg)}
+
+
+def named_agents(cfg: CryptoConfig) -> list[Agent]:
+    return baseline_agents(cfg) + strategy_agents() + ai_agents(cfg)
+
+
+@dataclass
+class AIJob:
+    """One decision of one AI agent: filled in by the background thread, then booked by the engine."""
+    agent: Agent
+    session_id: int
+    cycle_at: datetime
+    snap_id: int
+    snap: dict
+    view: View
+    chat: Chat
+    started: datetime | None = None
+    finished: datetime | None = None
+    decision: Decision | None = None
+
+
+class AIWorker:
+    """Runs AI decisions one after the other in a background thread, so prices and stop-losses never wait."""
+
+    def __init__(self, clock):
+        self.clock, self.jobs, self.done, self.busy = clock, queue.Queue(), queue.Queue(), set()
+        self.thread = None
+
+    def submit(self, job: AIJob) -> None:
+        self.busy.add(job.agent.name)
+        self.jobs.put(job)
+        if self.thread is None:
+            self.thread = threading.Thread(target=self._loop, daemon=True)
+            self.thread.start()
+
+    def _loop(self) -> None:
+        while True:
+            job = self.jobs.get()
+            job.started = self.clock()
+            try:
+                if job.started - job.cycle_at > AI_TOO_LATE:
+                    raise LLMError("the model was busy too long, prices are out of date")
+                job.decision = job.agent.think(job.snap, job.view, job.chat)
+            except LLMError as e:
+                job.decision = Decision(reason=f"no usable answer, so hold: {e}")
+            except Exception as e:                    # a bug in one agent must not stop the others
+                job.decision = Decision(reason=f"error, so hold: {e!r}")
+            job.finished = self.clock()
+            self.done.put(job)
 
 
 class Engine(Collector):
@@ -112,6 +168,7 @@ class Engine(Collector):
         self.fill_method = (f"live: first quote received after order time; buy at ask, sell at bid; "
                             f"+{cfg.slippage_bps:g} bps slippage; {cfg.fees.taker_rate:.3%} taker fee")
         self.agents = known_agents(cfg)
+        self.ai = AIWorker(clock)
         self.recent: dict[str, deque] = defaultdict(lambda: deque(maxlen=2000))  # for click-time fills
         self.last_equity_at: datetime | None = None
         self.last_status_at: datetime | None = None
@@ -329,11 +386,13 @@ class Engine(Collector):
 
     def build_snapshot(self, cycle_at: datetime, now: datetime) -> dict:
         coins = {}
+        since = now - timedelta(minutes=5 * (SLOW_BARS + 5))
         for s in self.cfg.symbols:
             q = self.latest.get(s)
-            bars = store.bars_available_at(self.conn, CAL, s, "5m", now, lookback=100)
-            feats = {}
+            long = store.bars_available_at(self.conn, CAL, s, "5m", now, start=since)
+            bars, feats, slow = long.tail(100), {}, {}
             if len(bars):
+                slow = {k: (None if v != v else round(float(v), 8)) for k, v in slow_features(long).iloc[-1].items()}
                 last = add_features(bars, "5m").iloc[-1]
                 feats = {k: (None if v != v else round(float(v), 6)) for k, v in last.items()
                          if k not in ("open", "high", "low", "close", "volume")}
@@ -343,8 +402,18 @@ class Engine(Collector):
                         "quote_received_at": iso(q.received_at) if q else None,
                         "last_5m_bar": iso(bars.index[-1]) if len(bars) else None,
                         "closes_5m": [round(float(c), 8) for c in bars["close"].tail(24)] if len(bars) else [],
-                        "features": feats}
-        return {"cycle_at": iso(cycle_at), "taken_at": iso(now), "coins": coins}
+                        "features": feats, "slow": slow}
+        return {"cycle_at": iso(cycle_at), "taken_at": iso(now), "coins": coins, "desks": self.desks()}
+
+    def desks(self) -> dict:
+        """What the Fund manager learns from: the return and the positions (in %) of each rule strategy."""
+        out, bids = {}, self.bids()
+        for name in (m.name for m in members()):
+            if name in self.portfolios:
+                p, value = self.portfolios[name], self.value_of(name)
+                out[name] = {"return_pct": (value / p.starting_cash - 1) * 100,
+                             "weights": {s: 100 * q * bids[s] / value for s, q in p.qty.items() if q > 0}}
+        return out
 
     def run_cycle(self, cycle_at: datetime) -> None:
         sid, now = self.session["id"], self.clock()
@@ -360,32 +429,83 @@ class Engine(Collector):
         if not any(c["tradable"] for c in json.loads(text)["coins"].values()):
             store.log_health(self.conn, "cycle_skipped", detail=f"session {sid} {iso(cycle_at)}: no tradable data")
             return
+        round_no = round((cycle_at - self.session["started_at"]) / self.session["every"])
+        ai_jobs = []
         for name, part in self.parts.items():
             agent = self.agents.get(name)
-            if agent is None or part["status"] != "running":
+            if agent is None or part["status"] != "running" or round_no % agent.every:
                 continue
             if self.conn.execute("SELECT 1 FROM decisions WHERE session_id=? AND participant=? AND cycle_at=?",
                                  (sid, name, iso(cycle_at))).fetchone():
                 continue  # already decided before a restart
             p = self.portfolios[name]
             view = View(cash=p.cash, qty=dict(p.qty), value=self.value_of(name))
+            if agent.uses_llm:
+                if name not in self.ai.busy:             # still thinking about the last round: skip this one
+                    self.add_memory(name, view)
+                    ai_jobs.append(AIJob(agent, sid, cycle_at, snap_id, json.loads(text), view, Chat(self.cfg.llm)))
+                continue
             started = self.clock()
             decision = agent.decide(json.loads(text), view, iso(cycle_at))   # each gets its own identical copy
             finished = self.clock()                                         # fill clock starts HERE
+            self.book_decision(name, cycle_at, snap_id, started, finished, decision, view)
+        turn = round_no // 3 % max(1, len(ai_jobs))      # another agent goes first each time (first = freshest prices)
+        for job in ai_jobs[turn:] + ai_jobs[:turn]:
+            self.ai.submit(job)
+
+    def book_decision(self, name, cycle_at, snap_id, started, finished, decision: Decision, view: View) -> None:
+        """Save a decision (also HOLD) and turn its proposals into orders."""
+        with self.conn:
+            did = self.conn.execute(
+                "INSERT INTO decisions (session_id, participant, version_id, cycle_at, snapshot_id, started_at, "
+                "finished_at, proposals, reason) VALUES (?,?,?,?,?,?,?,?,?)",
+                (self.session["id"], name, self.parts[name]["version_id"], iso(cycle_at), snap_id, iso(started),
+                 iso(finished), json.dumps([pr.model_dump() for pr in decision.proposals]), decision.reason)).lastrowid
+        for pr in decision.proposals:
+            if pr.action == "BUY":
+                self.create_order(name, "BUY", pr.symbol, "market", finished, pr.reason,
+                                  spend_usdt=view.value * pr.size_pct / 100, stop_loss_pct=pr.stop_loss_pct,
+                                  decision_id=did)
+            else:
+                self.create_order(name, "SELL", pr.symbol, "market", finished, pr.reason,
+                                  qty=view.qty.get(pr.symbol, 0.0) * pr.size_pct / 100, decision_id=did)
+
+    # ---------- AI agents (they think in the background, the engine books the result) ----------
+
+    def add_memory(self, name: str, view: View) -> None:
+        """What an AI agent may know about its own past: prices paid, last closed trades, its notebook."""
+        sid = self.session["id"]
+        fills = stats.load_fills(self.conn, sid)
+        fills = fills[fills["participant"] == name]
+        for s, held in view.qty.items():
+            left, paid = held, 0.0
+            for f in fills[(fills["symbol"] == s) & (fills["side"] == "BUY")].iloc[::-1].itertuples():
+                used = min(left, f.qty)
+                paid, left = paid + used * (f.notional + f.fee) / f.qty, left - used
+                if left <= 1e-12:
+                    break
+            view.cost[s] = paid / held
+        for t in stats.closed_trades(fills).tail(6).itertuples():
+            how = "stop-loss" if t.exit == "stop" else "sold"
+            view.closed.append(f"{t.symbol.removesuffix('USDT')} {t.pnl_pct:+.2f}% after costs ({how}). Bought because: "
+                               f"{str(t.buy_reason)[:140]}")
+        row = self.conn.execute("SELECT answer FROM llm_calls WHERE session_id=? AND participant=? AND error IS NULL "
+                                "ORDER BY id DESC LIMIT 1", (sid, name)).fetchone()
+        view.note = str(json.loads(row[0]).get("note_to_self", ""))[:800] if row else ""
+
+    def collect_ai(self) -> None:
+        while not self.ai.done.empty():
+            job = self.ai.done.get()
+            self.ai.busy.discard(job.agent.name)
+            name = job.agent.name
             with self.conn:
-                did = self.conn.execute(
-                    "INSERT INTO decisions (session_id, participant, version_id, cycle_at, snapshot_id, started_at, "
-                    "finished_at, proposals, reason) VALUES (?,?,?,?,?,?,?,?,?)",
-                    (sid, name, part["version_id"], iso(cycle_at), snap_id, iso(started), iso(finished),
-                     json.dumps([pr.model_dump() for pr in decision.proposals]), decision.reason)).lastrowid
-            for pr in decision.proposals:
-                if pr.action == "BUY":
-                    self.create_order(name, "BUY", pr.symbol, "market", finished, pr.reason,
-                                      spend_usdt=view.value * pr.size_pct / 100, stop_loss_pct=pr.stop_loss_pct,
-                                      decision_id=did)
-                else:
-                    self.create_order(name, "SELL", pr.symbol, "market", finished, pr.reason,
-                                      qty=view.qty.get(pr.symbol, 0.0) * pr.size_pct / 100, decision_id=did)
+                self.conn.executemany(
+                    "INSERT INTO llm_calls (session_id, participant, cycle_at, role, model, started_at, ms, prompt, answer, "
+                    "error, tokens_in, tokens_out) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                    [(job.session_id, name, iso(job.cycle_at), c.role, self.cfg.llm.model, iso(c.started_at), c.ms, c.prompt,
+                      c.answer, c.error, c.tokens_in, c.tokens_out) for c in job.chat.calls])
+            if self.session and self.session["id"] == job.session_id:      # else the money was reset meanwhile
+                self.book_decision(name, job.cycle_at, job.snap_id, job.started, job.finished, job.decision, job.view)
 
     def record_equity(self, now: datetime) -> None:
         bids = self.bids()
@@ -397,7 +517,8 @@ class Engine(Collector):
         self.last_equity_at = now
 
     def all_fresh(self, now: datetime) -> bool:
-        return all(self.trading_blocker(s, now) is None for s in self.cfg.symbols)
+        """Can everything be VALUED? (Trading needs a newer quote, see trading_blocker.)"""
+        return all(self.trading_blocker(s, now, VALUE_MAX_AGE) is None for s in self.cfg.symbols)
 
     def equity_interval(self, now: datetime) -> timedelta:
         """Every minute on the first day, then every 5 minutes, so months of trading stay quick to read."""
@@ -405,7 +526,7 @@ class Engine(Collector):
 
     def open_session(self, now: datetime) -> str:
         """Everyone, the original money, no end time."""
-        everyone = [HUMAN] + [a.name for a in baseline_agents(self.cfg)] + [RANDOM_GROUP]
+        everyone = [HUMAN] + [a.name for a in named_agents(self.cfg)] + [RANDOM_GROUP]
         return self.start_session(StartSession(participants=everyone), now)
 
     def wait(self, seconds: float) -> None:
@@ -422,6 +543,7 @@ class Engine(Collector):
         if self.session is None:
             return
         self.expire_orders(now)
+        self.collect_ai()
         end = self.session["planned_end"]
         if end and now >= end:
             self.end_session(now)
@@ -465,7 +587,7 @@ class Engine(Collector):
             raise ValueError("fee rate not confirmed: set crypto.fees.confirmed_by_user: true in config.yaml")
         if not self.all_fresh(now):
             raise NotReady("market data is not healthy: " + "; ".join(
-                f"{s}: {self.trading_blocker(s, now)}" for s in self.cfg.symbols if self.trading_blocker(s, now)))
+                f"{s}: {why}" for s in self.cfg.symbols if (why := self.trading_blocker(s, now, VALUE_MAX_AGE))))
         names = []
         for n in cmd.participants:
             names += [a.name for a in random_agents(self.cfg)] if n == RANDOM_GROUP else [n]
@@ -647,7 +769,7 @@ def main() -> None:
     if args.new_session:
         units = {"m": 1, "h": 60}
         minutes = None if args.new_session == "forever" else int(args.new_session[:-1]) * units[args.new_session[-1]]
-        who = ([] if args.no_human else [HUMAN]) + [a.name for a in baseline_agents(cfg)] + [RANDOM_GROUP]
+        who = ([] if args.no_human else [HUMAN]) + [a.name for a in named_agents(cfg)] + [RANDOM_GROUP]
         ledger.add_command(conn, "start_session", {"participants": who, "minutes": minutes,
                                                    "decision_minutes": args.decision_minutes})
     Engine(cfg, conn, BinanceProvider(cfg.rest_url), always_on=not args.new_session).run(args.seconds)

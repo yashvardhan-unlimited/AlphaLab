@@ -7,6 +7,8 @@ from alphalab.calendars import UTC
 from alphalab.config import load_config
 
 CFG = load_config().crypto
+CFG.symbols = ["BTCUSDT", "ETHUSDT", "SOLUSDT", "BNBUSDT", "XRPUSDT"]   # five are enough for tests
+CFG.llm.enabled = False                                                  # tests never call a real model
 
 
 def utc(s: str) -> datetime:

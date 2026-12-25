@@ -49,3 +49,24 @@ def add_features(bars: pd.DataFrame, interval: str) -> pd.DataFrame:
         df["rel_volume"] = v / v.shift(1).rolling(20, min_periods=10).mean()
 
     return df.replace([np.inf, -np.inf], np.nan)  # e.g. 0/0 volume on the index
+
+
+SLOW_BARS = 2500        # 5-minute bars needed for the slow indicators (about 9 days)
+
+
+def slow_features(bars: pd.DataFrame) -> pd.DataFrame:
+    """Hours-to-days indicators from 5-minute bars (12 per hour). Like above: only bars up to and including t."""
+    c, h, l, v = bars["close"], bars["high"], bars["low"], bars["volume"]
+    out = pd.DataFrame({"price": c}, index=bars.index)
+    for name, n in (("1h", 12), ("4h", 48), ("24h", 288), ("7d", 2016)):
+        out[f"ret_{name}_pct"] = (c / c.shift(n) - 1) * 100
+    out["high_24h"], out["low_24h"] = h.shift(1).rolling(288).max(), l.shift(1).rolling(288).min()   # before this bar
+    out["high_48h"] = h.shift(1).rolling(576).max()
+    out["vs_avg_200h_pct"] = (c / c.rolling(2400).mean() - 1) * 100
+    out["zscore_24h"] = (c - c.rolling(288).mean()) / c.rolling(288).std()
+    out["vol_day_pct"] = c.pct_change().rolling(288).std() * np.sqrt(288) * 100       # size of a normal day
+    out["volume_x"] = v.rolling(12).mean() / v.rolling(2016).mean()                   # last hour vs last week
+    delta = c.diff()
+    up, down = delta.clip(lower=0).rolling(168).mean(), -delta.clip(upper=0).rolling(168).mean()
+    out["rsi_14h"] = 100 - 100 / (1 + up / down)
+    return out.replace([np.inf, -np.inf], np.nan)

@@ -32,13 +32,19 @@ class View:
     cash: float
     qty: dict[str, float]
     value: float
+    # only filled in for the AI agents:
+    cost: dict[str, float] = field(default_factory=dict)      # average price paid per coin, fees included
+    closed: list[str] = field(default_factory=list)           # its last closed trades, in words
+    note: str = ""                                            # what it wrote to itself last time
 
 
 class Agent:
     name = "agent"
-    kind = "baseline"
+    kind = "baseline"         # baseline | random | agent
     stop_exempt = False
     cap_exempt = False
+    every = 1            # decide at every n-th decision round
+    uses_llm = False     # True = decides in the background, see ai_agents.py
 
     def settings(self) -> dict:
         """Everything that defines this agent's behaviour. A change here = a new version."""

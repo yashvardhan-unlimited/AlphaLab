@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { EyeOff } from "lucide-react";
 import { usePoll } from "../api.js";
-import { coin, dateTime, num, pct, price, tone } from "../format.js";
+import { coin, dateTime, GROUPS, num, pct, price, tone } from "../format.js";
 import { ActionButton, Dialog, Empty, Money, Note, Panel, Segmented, Table, useApp, Who } from "../ui.jsx";
 
 function Detail({ name, running, minTrades }) {
@@ -24,6 +24,7 @@ function Detail({ name, running, minTrades }) {
           </div>
         )}
       </div>
+      {a.settings.idea && <p className="agent-idea">{a.settings.idea}</p>}
       <div className="figures">
         <div><small>Value</small><b><Money value={a.account.value} /></b></div>
         <div><small>Profit/loss</small><b className={tone(a.account.pnl)}><Money value={a.account.pnl} sign /></b><small className={tone(a.account.pnl)}>{pct(a.account.return_pct)}</small></div>
@@ -60,6 +61,16 @@ function Detail({ name, running, minTrades }) {
               { key: "reason", label: "Reason", wide: true, render: (d) => <>{d.reason}{d.status_reason && <small>{d.status_reason}</small>}</> },
             ]} />
           </Panel>
+          {a.llm_calls?.length > 0 && (
+            <Panel title="What the model answered" aside="Newest first">
+              {a.llm_calls.map((c, i) => (
+                <details key={i}>
+                  <summary>{dateTime(c.cycle_at)} {c.role} <span className="muted">{num(c.ms / 1000, 1)} s{c.error && `, failed: ${c.error}`}</span></summary>
+                  <pre>{c.answer || "No answer"}</pre>
+                </details>
+              ))}
+            </Panel>
+          )}
           <Panel title="All trades">
             <Table tall rows={a.fills} empty="No trades yet." columns={[
               { key: "filled_at", label: "Time (IST)", render: (f) => dateTime(f.filled_at) },
@@ -74,9 +85,10 @@ function Detail({ name, running, minTrades }) {
       )}
       <Panel title="Settings of this version">
         <dl className="summary">
-          {Object.entries(a.settings).map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{Array.isArray(v) ? v.join(", ") : String(v)}</dd></div>)}
+          {Object.entries(a.settings).filter(([k]) => !["idea", "prompt", "roles"].includes(k)).map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{Array.isArray(v) ? v.join(", ") : typeof v === "object" ? JSON.stringify(v) : String(v)}</dd></div>)}
           <div><dt>Code version</dt><dd>{a.git_commit}</dd></div>
         </dl>
+        {a.settings.prompt && <details><summary>Instructions given to the model</summary><pre>{a.settings.prompt}{a.settings.roles && `\n\nROLES\n${Object.values(a.settings.roles).join("\n")}`}</pre></details>}
         <p className="muted small">To change these, stop the engine, edit config.yaml and start the engine with --reset. The agent then gets a new version; old ones never change.</p>
       </Panel>
       {closing && (
@@ -101,7 +113,15 @@ export default function Agents({ detail }) {
   return (
     <div className="agents">
       <aside className="agent-list" aria-label="Agents">
-        {named.map((a) => <a key={a.name} href={link(a.name)} aria-current={a.name === name ? "true" : undefined}><Who name={a.name} version={a.version} /></a>)}
+        {GROUPS.map(([g, title]) => {
+          const people = named.filter((a) => a.group === g);
+          return people.length > 0 && (
+            <div key={g} className="agent-group">
+              <small>{g === "yardstick" ? "Yardsticks" : title}</small>
+              {people.map((a) => <a key={a.name} href={link(a.name)} aria-current={a.name === name ? "true" : undefined}><Who name={a.name} version={a.version} /></a>)}
+            </div>
+          );
+        })}
         {random.length > 0 && (
           <label className="field"><span>Random agents</span>
             <select value={random.some((a) => a.name === name) ? name : ""} onChange={(e) => { window.location.hash = link(e.target.value); }}>

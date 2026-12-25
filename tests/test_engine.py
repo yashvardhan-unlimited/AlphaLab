@@ -1,11 +1,15 @@
 """Engine tests: whole sessions against a fake exchange and a fake clock. No network."""
+import threading
+import time
 from datetime import timedelta
 
 import pytest
 
 from alphalab import ledger, store
+from alphalab.agents import Decision, Proposal
 from alphalab.engine import HUMAN, Engine
 from alphalab.execution import Costs, buy_calc
+from alphalab.llm import LLMError
 from tests.crypto_fakes import CFG, FakeExchange, utc, ws_quote
 
 PRICES = {"BTCUSDT": 100.0, "ETHUSDT": 50.0, "SOLUSDT": 20.0, "BNBUSDT": 10.0, "XRPUSDT": 2.0}
@@ -410,3 +414,93 @@ def test_stop_command_stops_once(rig):
     with pytest.raises(KeyboardInterrupt):
         rig.tick("2026-12-24 10:00:01")
     rig.tick("2026-12-24 10:00:02")                                        # not again after the next start
+
+
+class FakeAI:
+    """A stand-in AI agent: buys ETH once. `block` keeps it thinking until the test lets it go."""
+    name, kind, every, uses_llm, stop_exempt, cap_exempt = "AI Solo", "agent", 1, True, False, False
+
+    def __init__(self, fail=None):
+        self.fail, self.block, self.views = fail, threading.Event(), []
+
+    def settings(self):
+        return {"type": "fake", "model": "none"}
+
+    def think(self, snap, view, chat):
+        self.block.wait(5)
+        self.views.append(view)
+        if self.fail:
+            raise self.fail
+        return Decision([] if view.qty else [Proposal(symbol="ETHUSDT", action="BUY", size_pct=10, stop_loss_pct=5,
+                                                      reason="test idea")], "thought about it")
+
+
+def with_ai(rig, ai):
+    rig.e.agents[ai.name] = ai
+    rig.start([HUMAN, ai.name], decision_minutes=5)
+    return ai
+
+
+def wait_for_ai(rig):
+    end = time.time() + 5
+    while rig.e.ai.done.empty():
+        assert time.time() < end, "the AI thread never answered"
+        time.sleep(0.01)
+
+
+def test_ai_thinks_in_the_background_and_fills_only_after_it_finished(rig):
+    ai = with_ai(rig, FakeAI())
+    rig.quote_all("2026-12-24 10:00:01")                                       # the engine keeps working meanwhile
+    rig.tick("2026-12-24 10:00:02")
+    assert rig.conn.execute("SELECT COUNT(*) FROM decisions").fetchone()[0] == 0
+    rig.clock.t = utc("2026-12-24 10:00:08")                                   # the answer is ready 8 seconds later
+    ai.block.set()
+    wait_for_ai(rig)
+    rig.quote("ETHUSDT", 50.99, 51.0, "2026-12-24 10:00:08")                   # not after the decision: not used
+    rig.quote("ETHUSDT", 51.99, 52.0, "2026-12-24 10:00:08.400")
+    rig.tick("2026-12-24 10:00:09")
+    [f] = rig.fills(ai.name)
+    assert (f["quote_ask"], f["quote_received_at"]) == (52.0, "2026-12-24T10:00:08.400+00:00")
+    # next round: it is told what it paid, fee included
+    rig.quote_all("2026-12-24 10:04:59.900")
+    rig.tick("2026-12-24 10:05:00")
+    wait_for_ai(rig)
+    assert ai.views[-1].cost["ETHUSDT"] == pytest.approx((f["notional"] + f["fee"]) / f["qty"])
+
+
+def test_an_ai_error_means_hold_and_is_shown(rig):
+    ai = with_ai(rig, FakeAI(fail=LLMError("the model server is off")))
+    ai.block.set()
+    wait_for_ai(rig)
+    rig.tick("2026-12-24 10:00:02")
+    assert rig.conn.execute("SELECT proposals, reason FROM decisions").fetchall() == [
+        ("[]", "no usable answer, so hold: the model server is off")]
+
+
+def test_an_answer_from_before_a_reset_is_thrown_away(rig):
+    ai = with_ai(rig, FakeAI())
+    rig.quote_all("2026-12-24 10:00:30")
+    assert rig.command("reset", {}, "2026-12-24 10:00:31")[0] == "done"
+    ai.block.set()
+    wait_for_ai(rig)
+    rig.quote_all("2026-12-24 10:00:32")
+    rig.tick("2026-12-24 10:00:33")
+    assert rig.fills(ai.name) == [] and rig.conn.execute(
+        "SELECT COUNT(*) FROM decisions WHERE participant='AI Solo'").fetchone()[0] == 0
+
+
+def test_slow_agents_skip_rounds(rig):
+    rig.start([HUMAN, "Trend breakout", "Mean reversion"])                      # every 12th round and every round
+    for minute in range(5, 61, 5):
+        t = f"2026-12-24 {10 + minute // 60}:{minute % 60:02d}:00"
+        rig.quote_all(t.replace(":00", ":00", 1))
+        rig.tick(t)
+    count = dict(rig.conn.execute("SELECT participant, COUNT(*) FROM decisions GROUP BY 1").fetchall())
+    assert count == {"Trend breakout": 1, "Mean reversion": 12}
+
+
+def test_calm_coins_can_be_valued_but_not_traded(rig):
+    rig.quote_all("2026-12-24 10:00:00")
+    now = utc("2026-12-24 10:00:40")                                            # last price change 40 s ago
+    assert rig.e.all_fresh(now) and rig.e.trading_blocker("ETHUSDT", now) == "quote is 40.0s old"
+    assert not rig.e.all_fresh(utc("2026-12-24 10:03:00"))

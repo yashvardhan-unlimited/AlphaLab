@@ -5,8 +5,11 @@
 # ===================== CRYPTO (active market) =====================
 crypto:
   # Changing `symbols` while keeping the same experiment name is refused (list frozen per experiment).
-  experiment: crypto-v1
-  symbols: [BTCUSDT, ETHUSDT, SOLUSDT, BNBUSDT, XRPUSDT]
+  experiment: crypto-v2         # v1 had 5 coins (BTC ETH SOL BNB XRP)
+  # 15 coins from different corners of crypto, each with a small spread and busy trading (checked 2026-12-26):
+  # money: BTC LTC XRP ZEC | platforms: ETH SOL BNB AVAX SUI NEAR | trading/lending: UNI AAVE HYPE | data: LINK | meme: DOGE
+  symbols: [BTCUSDT, ETHUSDT, SOLUSDT, BNBUSDT, XRPUSDT, ZECUSDT, HYPEUSDT, DOGEUSDT, NEARUSDT, UNIUSDT,
+            SUIUSDT, LTCUSDT, LINKUSDT, AAVEUSDT, AVAXUSDT]
   db_path: data/alphalab.db
   # Binance's public market-data-only servers (they cannot place orders). Tested from this network 2026-12-23.
   # If they stop working, the main ones are https://api.binance.com and wss://stream.binance.com:9443
@@ -34,6 +37,15 @@ crypto:
     max_daily_loss_pct: 3       # below this vs value at 00:00 UTC: no new buys; exits always allowed
     stop_loss_min_pct: 0.5      # every buy needs a stop-loss in this range (hold baselines exempt)
     stop_loss_max_pct: 20
+
+  # The language model for the AI agents, reached through your own computer (shared GPU: one request at a time).
+  llm:
+    enabled: true
+    base_url: http://localhost:11435
+    model: qwen3.5:9b
+    timeout_seconds: 120        # the first call after a pause takes about 50 s, because the model is loaded again
+    context_tokens: 8192
+    seed: 7
 
   session:
     starting_cash: 10000        # USDT, default for everyone

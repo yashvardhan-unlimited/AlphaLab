@@ -86,6 +86,12 @@ CREATE TABLE IF NOT EXISTS engine_status (           -- one row, rewritten every
     id INTEGER PRIMARY KEY CHECK (id = 1), ts TEXT NOT NULL,
     state TEXT NOT NULL CHECK (state IN ('starting', 'running', 'stopped')), content TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS llm_calls (               -- every request to the language model, with its full answer
+    id INTEGER PRIMARY KEY, session_id INTEGER NOT NULL, participant TEXT NOT NULL, cycle_at TEXT NOT NULL,
+    role TEXT NOT NULL, model TEXT NOT NULL, started_at TEXT NOT NULL, ms INTEGER NOT NULL,
+    prompt TEXT NOT NULL, answer TEXT NOT NULL, error TEXT, tokens_in INTEGER NOT NULL, tokens_out INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS llm_calls_by_participant ON llm_calls (session_id, participant);
 CREATE INDEX IF NOT EXISTS fills_by_participant ON fills (session_id, participant);
 CREATE INDEX IF NOT EXISTS orders_by_participant ON orders (session_id, participant);
 CREATE INDEX IF NOT EXISTS new_commands ON commands (status) WHERE status = 'new';

@@ -1,10 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { RotateCcw } from "lucide-react";
 import { usePoll } from "../api.js";
-import { EquityChart } from "../charts.jsx";
-import { coin, dateTime, num, pct, price, timeSeconds, tone } from "../format.js";
+import { coin, dateTime, GROUPS, num, pct, price, timeSeconds, tone } from "../format.js";
 import { ActionButton, Dialog, Empty, Money, Panel, useApp, Who } from "../ui.jsx";
-import { Leaderboard, LuckWarning } from "./shared.jsx";
+import { GroupedChart, Leaderboard, LuckWarning } from "./shared.jsx";
 
 function Price({ symbol, quote, blocked }) {
   const last = useRef(quote?.bid);
@@ -42,7 +41,7 @@ function Account({ a, running, hidden }) {
 
 export default function Overview() {
   const { live, setup } = useApp();
-  const { engine, session, accounts, hidden } = live.data;
+  const { engine, session, accounts, hidden, llm } = live.data;
   const results = usePoll(session && `results/${session.id}`, session?.status === "running" ? 10_000 : 0);
   const [resetting, setResetting] = useState(false);
   const running = session?.status === "running";
@@ -59,7 +58,7 @@ export default function Overview() {
         {engine.alive ? "Engine running" : "Engine not running"}
         <span>Last price {newest ? timeSeconds(newest) : "–"} IST</span>
         <span>Clock {engine.clock_offset_ms === null ? "unknown" : `${num(Math.abs(engine.clock_offset_ms), 0)} ms ${engine.clock_offset_ms >= 0 ? "ahead of" : "behind"} the exchange`}</span>
-        <span>LLM not used yet</span>
+        {llm ? <span className={llm.last_error ? "down" : ""} title={llm.last_error ?? undefined}>AI {llm.model}: {llm.calls} calls, {num(llm.avg_ms / 1000, 1)} s each{llm.failed > 0 && `, ${llm.failed} failed`}</span> : <span>AI not used yet</span>}
       </p>
 
       {!session ? (
@@ -70,17 +69,16 @@ export default function Overview() {
             <div>
               <h1>Accounts</h1>
               <p className="muted">
-                {running ? `Since ${dateTime(session.started_at)} IST. Agents decide every ${session.decision_minutes} minutes.`
+                {running ? `Since ${dateTime(session.started_at)} IST. Decisions every ${session.decision_minutes} minutes or more, depending on the agent.`
                   : `Final values of ${dateTime(session.ended_at)} IST. A new round opens as soon as live prices arrive.`}
               </p>
             </div>
             {running && <button type="button" className="button" onClick={() => setResetting(true)}><RotateCcw size={16} />Reset money</button>}
           </div>
-          <div className="accounts">{accounts.map((a) => <Account key={a.name} a={a} running={running} hidden={hidden} />)}</div>
           {results.data && (
             <>
               <Panel title="Return after fees" aside={results.data.curve.length > 0 && `Recorded ${dateTime(results.data.curve.at(-1).t)} IST`}>
-                <EquityChart curve={results.data.curve} names={accounts.map((a) => a.name)} />
+                <GroupedChart results={results.data} />
               </Panel>
               <Panel title="Leaderboard">
                 <Leaderboard board={results.data.board} />
@@ -88,6 +86,15 @@ export default function Overview() {
               </Panel>
             </>
           )}
+          {GROUPS.map(([g, title]) => {
+            const people = accounts.filter((a) => a.group === g);
+            return people.length > 0 && (
+              <section key={g} className="account-group">
+                <h2>{title}</h2>
+                <div className="accounts">{people.map((a) => <Account key={a.name} a={a} running={running} hidden={hidden} />)}</div>
+              </section>
+            );
+          })}
           <p className="muted small">“Today” starts at 05:30 IST (00:00 UTC), when the daily loss limit resets.</p>
         </>
       )}

@@ -194,14 +194,15 @@ def adjust_for_splits(df: pd.DataFrame, splits: list[tuple[date, float]], as_of:
 
 
 def bars_available_at(conn, cal, symbol: str, interval: str, as_of: datetime,
-                      lookback: int | None = None, respect_fetch_time: bool = True) -> pd.DataFrame:
+                      lookback: int | None = None, respect_fetch_time: bool = True,
+                      start: datetime | None = None) -> pd.DataFrame:
     """THE no-look-ahead gate. Every decision reads data through here.
 
     A bar is usable at `as_of` only if it has ENDED by then and (live) we had RECEIVED it by then.
     Backtests pass respect_fetch_time=False because history was downloaded later.
     `cal` is a calendar from calendars.py. Returns bars indexed in cal.tz, split-adjusted.
     """
-    df = load_bars(conn, symbol, interval, end=as_of, tz=cal.tz)
+    df = load_bars(conn, symbol, interval, start=start, end=as_of, tz=cal.tz)
     if df.empty:
         return df
     ends = pd.DatetimeIndex([cal.bar_end(t, interval) for t in df.index])

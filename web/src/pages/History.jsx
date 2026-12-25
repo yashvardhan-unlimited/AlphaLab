@@ -1,10 +1,9 @@
 import { useState } from "react";
 import { Download } from "lucide-react";
 import { downloadTrades, usePoll } from "../api.js";
-import { EquityChart } from "../charts.jsx";
 import { coin, dateTime, duration, num, pct, tone } from "../format.js";
 import { Empty, Note, Panel, Table, useApp, Who } from "../ui.jsx";
-import { Leaderboard, LuckWarning } from "./shared.jsx";
+import { GroupedChart, Leaderboard, LuckWarning } from "./shared.jsx";
 
 const span = (s) => duration(new Date(s.ended_at ?? Date.now()) - new Date(s.started_at));
 
@@ -19,7 +18,7 @@ function Report({ id }) {
       <LuckWarning results={results.data} />
       <Panel title="Results"><Leaderboard board={board} /></Panel>
       <Panel title="Return after fees" aside={random && `Random agents: median ${pct(random.median)}, middle 90% from ${pct(random.low)} to ${pct(random.high)}`}>
-        <EquityChart curve={curve} names={board.map((b) => b.name)} />
+        <GroupedChart results={results.data} />
       </Panel>
       <Panel title="Best and worst closed trades" aside={
         <button type="button" className="button small" onClick={() => downloadTrades(id).catch((e) => toast(false, "Export failed", e.message))}><Download size={14} />Export {r.fills} trades (CSV)</button>}>

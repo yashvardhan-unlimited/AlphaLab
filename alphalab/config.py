@@ -54,6 +54,15 @@ class BaselineSettings(Strict):
     random: RandomSettings
 
 
+class LLMSettings(Strict):
+    enabled: bool
+    base_url: str
+    model: str
+    timeout_seconds: float
+    context_tokens: int
+    seed: int
+
+
 class CryptoConfig(Strict):
     experiment: str
     symbols: list[str]
@@ -69,6 +78,7 @@ class CryptoConfig(Strict):
     fees: FeeSettings
     slippage_bps: float
     risk: RiskSettings
+    llm: LLMSettings
     session: SessionSettings
     baselines: BaselineSettings
 

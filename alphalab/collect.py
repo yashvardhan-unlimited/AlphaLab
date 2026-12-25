@@ -66,7 +66,7 @@ class Collector:
 
     # ---------- freshness: may we trade on this coin right now? ----------
 
-    def trading_blocker(self, symbol: str, now: datetime) -> str | None:
+    def trading_blocker(self, symbol: str, now: datetime, max_age: float | None = None) -> str | None:
         """None if the coin's data is fit to trade on, otherwise the reason it is not."""
         if not self.connected:
             return "stream disconnected"
@@ -76,7 +76,7 @@ class Collector:
         if q is None:
             return "no quote yet"
         age = (now - q.received_at).total_seconds()
-        if age > self.cfg.quote_max_age_seconds:
+        if age > (max_age or self.cfg.quote_max_age_seconds):
             return f"quote is {age:.1f}s old"
         return None
 
