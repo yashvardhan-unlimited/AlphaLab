@@ -22,6 +22,7 @@ from typing import Literal
 import httpx
 import pandas as pd
 import uvicorn
+import yaml
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -102,8 +103,19 @@ async def only_our_page_may_send(request: Request, call_next):
 
 # ---------- helpers ----------
 
+_last_good_config = None
+
+
 def cfg():
-    return load_config().crypto
+    """config.yaml, read again each time. If it can't be read (being edited, or meant for newer code), the last good one
+    stays in use, so that the panel and its Stop button keep working."""
+    global _last_good_config
+    try:
+        _last_good_config = load_config().crypto
+    except (ValueError, yaml.YAMLError):          # pydantic's errors are ValueErrors
+        if _last_good_config is None:
+            raise
+    return _last_good_config
 
 
 def db():

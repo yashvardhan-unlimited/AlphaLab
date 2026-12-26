@@ -169,3 +169,13 @@ def test_report_of_a_just_ended_session_is_final_not_cached(session, api):
     value, = session.conn.execute("SELECT value FROM equity WHERE participant='Hold BTC' ORDER BY ts DESC LIMIT 1").fetchone()
     assert final["Hold BTC"] == pytest.approx(value) and value > 10_500
     assert {r["name"]: r["sessions"] for r in get(api, "across")}["Hold BTC"] == 1
+
+
+def test_a_broken_config_file_does_not_take_the_panel_down(api, session, monkeypatch):
+    get(api, "setup")
+
+    def broken():
+        raise ValueError("unknown setting")
+    monkeypatch.setattr(web, "load_config", broken)
+    assert get(api, "setup")["symbols"] and api.post("/api/quit").status_code == 200
+    assert commands(session.conn)[-1][0] == "stop_engine"
