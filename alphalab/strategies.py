@@ -55,7 +55,7 @@ class Strategy(Agent):
             if why := self.leave(good[s], snap):
                 out.append(Proposal(symbol=s, action="SELL", size_pct=100, reason=why))
         room, cash = self.max_coins - len(held) + len(out), 100 * view.cash / view.value
-        for s in sorted(good.keys() - held, key=lambda s: -self.rank(good[s])):
+        for s in sorted(good.keys() - held, key=lambda s: (-self.rank(good[s]), s)):
             size = self.size(good[s])
             if room > 0 and cash >= size and (why := self.enter(good[s], snap)):
                 out.append(Proposal(symbol=s, action="BUY", size_pct=size, stop_loss_pct=stop_pct(good[s]), reason=why))

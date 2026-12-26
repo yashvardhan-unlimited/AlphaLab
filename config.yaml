@@ -18,7 +18,9 @@ crypto:
   intervals: ["1m", "5m"]
   backfill_days: 30             # history fetched on first start
   quote_max_age_seconds: 10     # older bid/ask = stale = no trading
-  max_clock_offset_ms: 1000     # PC clock vs Binance; larger = no trading (quotes are timed by our clock)
+  # PC clock vs Binance; larger = no trading. Orders, clicks and quotes are all timed by the PC clock, so a slow
+  # drift can't make a fill unfair. Was 1000 until 2026-12-26, when a drift of 0.1 s per hour stopped trading.
+  max_clock_offset_ms: 5000
   clock_check_minutes: 60
   gap_check_minutes: 5
 

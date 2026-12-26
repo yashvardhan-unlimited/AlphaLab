@@ -307,8 +307,8 @@ class Engine(Collector):
             self.stop_orders.discard((o.participant, o.symbol))
 
     def try_fill(self, o: PendingOrder, q: Quote) -> None:
-        if q.received_at <= o.created_at:
-            return  # only a quote received strictly AFTER the order time may fill it
+        if iso(q.received_at) <= iso(o.created_at):
+            return  # only a quote received strictly AFTER the order time may fill it (same millisecond = not after)
         if o.kind != "limit" and (q.received_at - o.created_at).total_seconds() > self.cfg.quote_max_age_seconds:
             return self.close_order(o, "cancelled", f"no fresh quote within {self.cfg.quote_max_age_seconds:g}s")
         if self.session["paused"] and o.kind not in EXITS:

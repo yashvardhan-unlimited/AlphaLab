@@ -489,6 +489,15 @@ def test_an_answer_from_before_a_reset_is_thrown_away(rig):
         "SELECT COUNT(*) FROM decisions WHERE participant='AI Solo'").fetchone()[0] == 0
 
 
+def test_a_quote_from_the_same_millisecond_as_the_click_is_not_used(rig):
+    rig.start([HUMAN])
+    rig.quote("ETHUSDT", 49.99, 50.0, "2026-12-24 10:02:00.300400")            # the click is stored as .300
+    rig.human("2026-12-24 10:02:00.300900", symbol="ETHUSDT", side="BUY", amount_usdt=500.0, stop_loss_pct=3.0)
+    assert rig.fills(HUMAN) == []
+    rig.quote("ETHUSDT", 50.99, 51.0, "2026-12-24 10:02:00.301")
+    assert rig.fills(HUMAN)[0]["quote_ask"] == 51.0
+
+
 def test_slow_agents_skip_rounds(rig):
     rig.start([HUMAN, "Trend breakout", "Mean reversion"])                      # every 12th round and every round
     for minute in range(5, 61, 5):

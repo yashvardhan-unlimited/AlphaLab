@@ -224,8 +224,8 @@ def test_trading_blocked_when_data_or_clock_is_not_trustworthy(conn):
     assert c.trading_blocker("BTCUSDT", now) == "stream disconnected"
     c.connected = True
     assert "clock" in c.trading_blocker("BTCUSDT", now)
-    c.clock_offset_ms = 1500.0
-    assert "clock" in c.trading_blocker("BTCUSDT", now)          # PC clock more than 1 s off
+    c.clock_offset_ms = c.cfg.max_clock_offset_ms + 1
+    assert "clock" in c.trading_blocker("BTCUSDT", now)          # PC clock too far off
     c.clock_offset_ms = 40.0
     assert c.trading_blocker("BTCUSDT", now) == "no quote yet"
     c.handle(ws_quote(), utc("2026-12-23 10:00:09"))             # 11 s old at `now`
