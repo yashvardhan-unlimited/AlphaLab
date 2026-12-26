@@ -6,10 +6,11 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from alphalab import ai_agents, backtest
+from alphalab import ai_agents, backtest, charts
 from alphalab.agents import HoldBTC, View
-from alphalab.ai_agents import AILearner, AIReviewer, AISolo, AITeam
+from alphalab.ai_agents import AIChartist, AILearner, AINewsreader, AIProfessor, AIResearchTeam, AIReviewer, AIScholar, AISolo, AITeam
 from alphalab.features import slow_features
+from alphalab.library import Library
 from alphalab.llm import Chat, LLMError
 from alphalab.strategies import Committee, DipBuyer, FundManager, TrendBreakout
 from tests.crypto_fakes import CFG
@@ -22,7 +23,7 @@ CALM = {"price": 100.0, "ret_1h_pct": 0.0, "ret_4h_pct": 0.0, "ret_24h_pct": 0.0
 def snap(**changes):
     """All coins calm, except e.g. ETHUSDT={"price": 110}."""
     return {"coins": {s: {"tradable": True, "bid": 100.0, "ask": 100.0, "features": {}, "slow": {**CALM, **changes.get(s, {})}}
-                      for s in CFG.symbols}, "desks": {}}
+                      for s in CFG.symbols}, "desks": {}, "news": {"items": [], "fear_greed": None, "effects": []}}
 
 
 EMPTY = View(cash=10_000, qty={}, value=10_000)
@@ -158,7 +159,7 @@ def test_never_disturbs_someone_else_on_the_shared_gpu(monkeypatch, loaded, mess
 def test_all_ai_agents_have_different_settings():
     on = CFG.model_copy(update={"llm": CFG.llm.model_copy(update={"enabled": True})})
     agents = ai_agents.ai_agents(on)
-    assert len({json.dumps(a.settings()) for a in agents}) == len(agents) == 6
+    assert len({json.dumps(a.settings()) for a in agents}) == len(agents) == 10
 
 
 # ---------- backtest ----------
@@ -173,3 +174,73 @@ def test_backtest_books_costs_and_fills_at_the_next_open():
     paid = books["Hold BTC"]
     assert paid.qty["BTCUSDT"] < 10_000 / 110 and paid.fees == pytest.approx(10, abs=0.1)   # bought at 110, not at 100
     assert 9_970 < curve["Hold BTC"].iloc[-1] < 9_985                                      # only the costs were lost
+
+
+# ---------- charts, library, better informed agents ----------
+
+def five_minute_bars(close):
+    c = pd.Series(close, index=pd.date_range("2026-01-01", periods=len(close), freq="5min", tz="UTC"))
+    return pd.DataFrame({"open": c.shift(1).fillna(c.iloc[0]), "high": c * 1.001, "low": c * 0.999, "close": c, "volume": 1.0})
+
+
+def test_chart_patterns_find_a_breakout_and_never_look_ahead():
+    rng = np.random.default_rng(2)
+    calm = 100 + rng.normal(0, 0.2, 12 * 210)
+    bars = five_minute_bars(np.concatenate([calm, np.linspace(101, 106, 12)]))
+    facts = charts.chart_facts(bars)
+    assert {"breakout", "at resistance"} <= set(facts["patterns"]) and "breakdown" not in facts["patterns"]
+    assert len(facts["days_pct"]) == 7 and facts["above_7d_low_pct"] > 5
+    h = charts.hourly(bars)
+    future = h.copy()
+    future.iloc[205:] *= 3
+    pd.testing.assert_frame_equal(charts.patterns(h).iloc[:205], charts.patterns(future).iloc[:205])
+    assert len(charts.hourly(bars.iloc[:-1])) == len(h) - 1                      # an unfinished hour is not a candle
+    assert charts.chart_facts(bars.tail(500)) is None
+
+
+def test_every_pattern_has_a_meaning_and_a_measured_lesson():
+    names = set(charts.patterns(charts.hourly(five_minute_bars(np.full(12 * 60, 100.0)))).columns)
+    assert names == set(charts.MEANING) == set(charts.lessons()["patterns"])
+
+
+def test_library_finds_the_right_note_and_survives_any_question():
+    lib = Library()
+    assert lib.search("Was the bridge hack already priced in?")[0][0] == "Hacks and exploits"
+    assert "ETF flows" in lib.lookup(["ETF outflow", 'evil " OR * NEAR( -- text', ""])
+    assert lib.search("the and of") == []
+
+
+NEWS = {"items": [{"title": "Bridge hacked", "source": "X", "coins": "ETH", "category": "hack_or_scam", "mood": "bad", "importance": 3,
+                   "hours_ago": 2.0}], "fear_greed": [15, "Extreme Fear"], "effects": []}
+CHART = {"patterns": ["breakout"], "days_pct": [1.0] * 7, "below_7d_high_pct": 0.1, "above_7d_low_pct": 6.0}
+
+
+def informed():
+    s = snap()
+    s["news"] = NEWS
+    for c in s["coins"].values():
+        c["chart"] = CHART
+    return s
+
+
+def test_each_agent_sees_exactly_its_own_kind_of_knowledge():
+    hold = {"market_view": "ok", "trades": []}
+    seen = {}
+    for make, answers in ((AIScholar, [hold]), (AIChartist, [hold]), (AINewsreader, [hold]),
+                          (AIProfessor, [{"questions": ["bridge hack exploit"]}, hold])):
+        c = chat(*answers)
+        d = make(CFG).think(informed(), EMPTY, c)
+        seen[make] = c.calls[-1].prompt
+    assert ["CHART SCHOOL" in p for p in seen.values()] == [False, True, False, True]
+    assert ["Bridge hacked" in p for p in seen.values()] == [False, False, True, True]
+    assert "FROM THE LIBRARY\n- Hacks and exploits" in seen[AIProfessor] and "Looked up: Hacks and exploits" in d.reason
+
+
+def test_research_team_passes_reports_on():
+    c = chat({"market": "falling", "summary": "breakdown everywhere", "strongest": [], "weakest": ["ETH"]},
+             {"mood": "bad", "summary": "a bridge was hacked", "coins": []}, {"ideas": []}, {"ideas": []},
+             {"market_view": "wait", "trades": []})
+    d = AIResearchTeam(CFG).think(informed(), EMPTY, c)
+    assert [x.role for x in c.calls] == ["chart reader", "news reader", "optimist", "sceptic", "manager"]
+    assert "Bridge hacked" not in c.calls[0].prompt and "CHART SCHOOL" not in c.calls[1].prompt      # each reads its own part
+    assert "a bridge was hacked" in c.calls[4].prompt and "Market falling, news bad" in d.reason

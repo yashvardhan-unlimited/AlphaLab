@@ -46,7 +46,23 @@ To try things without touching the real database, set another one in the termina
 - **AI agents** (`alphalab/ai_agents.py`, local model from `config.yaml`): Solo (numbers only), Scholar (+ `playbook.md`, lessons from
   trading books in our own words), Thinker (+ must argue for and against), Learner (+ its own past trades and a notebook), Team (analyst,
   optimist, sceptic, manager), Reviewer (approves or rejects what the rules propose).
+- **AI with charts and news:** Chartist (+ chart patterns), Newsreader (+ news), Professor (+ both, and it looks things up in the library
+  before it decides), Research Team (chart reader, news reader, library, optimist, sceptic, manager).
 
 AI agents decide every 15 minutes, one request at a time. If another model is loaded on the shared GPU, or there is no valid answer, they hold.
+
+## What the AI agents learn from
+
+- **Charts** (`alphalab/charts.py`): code finds 16 well-known patterns on 1-hour candles. `scripts/learn_charts.py` measured on our own
+  price history what really happened after each one; the agents get that result next to the textbook meaning. Run it again after
+  `get_history.py` to refresh the lessons.
+- **News** (`alphalab/news.py`): once an hour the engine reads the RSS feeds listed in `config.yaml` (title, link, short summary). The model
+  sorts them, and four hours later the real price move is measured. The agents see the headlines and those measured averages. The News
+  page in the panel shows everything.
+- **Library** (`alphalab/library.py`, RAG): full-text search over `alphalab/knowledge/crypto_notes.md`, notes in our own words on the
+  ideas of crypto and trading books. Your own books: put .txt, .md or .pdf files in `library/` (not in git) and run
+  `.venv\Scripts\python scripts\add_books.py`, then start a new round.
+
+The model itself is not trained or changed: this is knowledge added to its question.
 
 The interface is a React app in `web/src`. `npm run dev` in `web` also starts the server and engine (page on port 5173). `alphalab/web.py` serves it, reads the database, and passes your clicks to the engine.

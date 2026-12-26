@@ -8,6 +8,8 @@ logs/
 *.key
 *.pem
 secrets*
+# your own books for the AI agents
+/library/
 # web interface (rebuilt with npm)
 web/node_modules/
 web/dist/

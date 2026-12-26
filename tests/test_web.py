@@ -10,7 +10,7 @@ from alphalab.engine import HUMAN
 from alphalab.store import iso, utc_now
 from tests.test_engine import PRICES, Rig
 
-READS = ["setup", "live", "my_orders", "agents", "sessions", "across", "log", "bars?symbol=BTCUSDT"]
+READS = ["setup", "news", "live", "my_orders", "agents", "sessions", "across", "log", "bars?symbol=BTCUSDT"]
 
 
 def commands(conn):

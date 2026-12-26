@@ -1,0 +1,119 @@
+{
+ "coins": 15,
+ "from": "2026-07-07",
+ "to": "2026-12-24",
+ "patterns": {
+  "bullish engulfing": {
+   "times": 3329,
+   "extra_4h_pct": -0.044,
+   "extra_24h_pct": -0.101,
+   "rose_24h_pct": 46.0,
+   "verdict": "Contradicted itself (+0.68% then -0.88%): do not rely on it."
+  },
+  "bearish engulfing": {
+   "times": 3325,
+   "extra_4h_pct": -0.034,
+   "extra_24h_pct": -0.097,
+   "rose_24h_pct": 48.0,
+   "verdict": "Contradicted itself (+0.38% then -0.60%): do not rely on it."
+  },
+  "hammer": {
+   "times": 2053,
+   "extra_4h_pct": -0.149,
+   "extra_24h_pct": -0.126,
+   "rose_24h_pct": 47.8,
+   "verdict": "Contradicted itself (+0.18% then -0.40%): do not rely on it."
+  },
+  "shooting star": {
+   "times": 1968,
+   "extra_4h_pct": -0.104,
+   "extra_24h_pct": -0.472,
+   "rose_24h_pct": 43.3,
+   "verdict": "Contradicted itself (+0.39% then -1.48%): do not rely on it."
+  },
+  "breakout": {
+   "times": 1040,
+   "extra_4h_pct": 0.022,
+   "extra_24h_pct": 0.186,
+   "rose_24h_pct": 42.4,
+   "verdict": "Contradicted itself (+1.39% then -1.68%): do not rely on it."
+  },
+  "breakdown": {
+   "times": 1241,
+   "extra_4h_pct": 0.228,
+   "extra_24h_pct": 0.47,
+   "rose_24h_pct": 57.0,
+   "verdict": "Held in both halves of the test (+0.72% and +0.34%): useful hint."
+  },
+  "breakout on volume": {
+   "times": 501,
+   "extra_4h_pct": 0.162,
+   "extra_24h_pct": 1.204,
+   "rose_24h_pct": 50.3,
+   "verdict": "Contradicted itself (+2.51% then -2.16%): do not rely on it."
+  },
+  "golden cross": {
+   "times": 715,
+   "extra_4h_pct": 0.122,
+   "extra_24h_pct": 0.029,
+   "rose_24h_pct": 49.2,
+   "verdict": "Contradicted itself (+0.49% then -0.43%): do not rely on it."
+  },
+  "death cross": {
+   "times": 707,
+   "extra_4h_pct": 0.034,
+   "extra_24h_pct": -0.067,
+   "rose_24h_pct": 48.4,
+   "verdict": "Contradicted itself (+0.56% then -0.70%): do not rely on it."
+  },
+  "squeeze": {
+   "times": 1954,
+   "extra_4h_pct": 0.058,
+   "extra_24h_pct": 0.139,
+   "rose_24h_pct": 52.6,
+   "verdict": "Contradicted itself (+0.44% then -0.19%): do not rely on it."
+  },
+  "oversold": {
+   "times": 4217,
+   "extra_4h_pct": -0.024,
+   "extra_24h_pct": 0.288,
+   "rose_24h_pct": 55.4,
+   "verdict": "Same direction in both halves but smaller than the cost (+0.56% and +0.13%): weak."
+  },
+  "overbought": {
+   "times": 4061,
+   "extra_4h_pct": 0.004,
+   "extra_24h_pct": 0.311,
+   "rose_24h_pct": 47.6,
+   "verdict": "Contradicted itself (+1.48% then -1.29%): do not rely on it."
+  },
+  "higher highs and lows": {
+   "times": 9968,
+   "extra_4h_pct": -0.034,
+   "extra_24h_pct": -0.094,
+   "rose_24h_pct": 41.1,
+   "verdict": "Contradicted itself (+1.00% then -1.86%): do not rely on it."
+  },
+  "lower highs and lows": {
+   "times": 11618,
+   "extra_4h_pct": 0.05,
+   "extra_24h_pct": 0.067,
+   "rose_24h_pct": 55.1,
+   "verdict": "Contradicted itself (+0.94% then -0.47%): do not rely on it."
+  },
+  "at support": {
+   "times": 2824,
+   "extra_4h_pct": -0.036,
+   "extra_24h_pct": 0.161,
+   "rose_24h_pct": 57.8,
+   "verdict": "Contradicted itself (+0.81% then -0.45%): do not rely on it."
+  },
+  "at resistance": {
+   "times": 2652,
+   "extra_4h_pct": 0.099,
+   "extra_24h_pct": 0.688,
+   "rose_24h_pct": 44.6,
+   "verdict": "Contradicted itself (+1.39% then -1.74%): do not rely on it."
+  }
+ }
+}

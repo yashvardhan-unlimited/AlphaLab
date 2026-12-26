@@ -32,11 +32,12 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, model_validator
 
-from alphalab import ledger, stats, store
+from alphalab import ledger, news, stats, store
 from alphalab.agents import Agent, Decision, View, baseline_agents, random_agents
 from alphalab.ai_agents import ai_agents
 from alphalab.binance import BinanceProvider, Quote
 from alphalab.calendars import fmt_ist
+from alphalab.charts import chart_facts
 from alphalab.collect import CAL, Collector
 from alphalab.config import CryptoConfig, load_config
 from alphalab.execution import Costs, buy_calc, holdings_value, liquidation_value, sell_calc
@@ -127,16 +128,33 @@ class AIJob:
     finished: datetime | None = None
     decision: Decision | None = None
 
+    @property
+    def name(self) -> str:
+        return self.agent.name
+
+    def run(self, clock) -> None:
+        self.started = clock()
+        try:
+            if self.started - self.cycle_at > AI_TOO_LATE:
+                raise LLMError("the model was busy too long, prices are out of date")
+            self.decision = self.agent.think(self.snap, self.view, self.chat)
+        except LLMError as e:
+            self.decision = Decision(reason=f"no usable answer, so hold: {e}")
+        except Exception as e:                        # a bug in one agent must not stop the others
+            self.decision = Decision(reason=f"error, so hold: {e!r}")
+        self.finished = clock()
+
 
 class AIWorker:
-    """Runs AI decisions one after the other in a background thread, so prices and stop-losses never wait."""
+    """Runs AI work (decisions, and the hourly news) one after the other in a background thread, so prices and
+    stop-losses never wait."""
 
     def __init__(self, clock):
         self.clock, self.jobs, self.done, self.busy = clock, queue.Queue(), queue.Queue(), set()
         self.thread = None
 
-    def submit(self, job: AIJob) -> None:
-        self.busy.add(job.agent.name)
+    def submit(self, job: AIJob | news.NewsJob) -> None:
+        self.busy.add(job.name)
         self.jobs.put(job)
         if self.thread is None:
             self.thread = threading.Thread(target=self._loop, daemon=True)
@@ -145,16 +163,7 @@ class AIWorker:
     def _loop(self) -> None:
         while True:
             job = self.jobs.get()
-            job.started = self.clock()
-            try:
-                if job.started - job.cycle_at > AI_TOO_LATE:
-                    raise LLMError("the model was busy too long, prices are out of date")
-                job.decision = job.agent.think(job.snap, job.view, job.chat)
-            except LLMError as e:
-                job.decision = Decision(reason=f"no usable answer, so hold: {e}")
-            except Exception as e:                    # a bug in one agent must not stop the others
-                job.decision = Decision(reason=f"error, so hold: {e!r}")
-            job.finished = self.clock()
+            job.run(self.clock)
             self.done.put(job)
 
 
@@ -163,6 +172,7 @@ class Engine(Collector):
         super().__init__(cfg, conn, provider, connect=connect, sleep=sleep or self.wait)
         self.always_on = always_on      # keep a session without an end time open for everyone
         ledger.init(conn)
+        self.news_at = news.last_run(conn)            # None = never fetched
         self.clock = clock
         self.costs = Costs(cfg.fees.taker_rate, cfg.slippage_bps)
         self.fill_method = (f"live: first quote received after order time; buy at ask, sell at bid; "
@@ -225,7 +235,7 @@ class Engine(Collector):
             if name not in self.agents or self.agents[name].settings() != json.loads(saved):
                 changed.append(name)
         if changed:
-            raise RuntimeError(f"config.yaml changed while session #{sid} is still running ({', '.join(changed[:5])}). "
+            raise RuntimeError(f"config.yaml or an agent changed while session #{sid} is still running ({', '.join(changed[:5])}). "
                                "Undo the change, or start fresh with: python -m alphalab.engine --reset")
 
     @property
@@ -390,8 +400,9 @@ class Engine(Collector):
         for s in self.cfg.symbols:
             q = self.latest.get(s)
             long = store.bars_available_at(self.conn, CAL, s, "5m", now, start=since)
-            bars, feats, slow = long.tail(100), {}, {}
+            bars, feats, slow, chart = long.tail(100), {}, {}, None
             if len(bars):
+                chart = chart_facts(long)
                 slow = {k: (None if v != v else round(float(v), 8)) for k, v in slow_features(long).iloc[-1].items()}
                 last = add_features(bars, "5m").iloc[-1]
                 feats = {k: (None if v != v else round(float(v), 6)) for k, v in last.items()
@@ -402,8 +413,9 @@ class Engine(Collector):
                         "quote_received_at": iso(q.received_at) if q else None,
                         "last_5m_bar": iso(bars.index[-1]) if len(bars) else None,
                         "closes_5m": [round(float(c), 8) for c in bars["close"].tail(24)] if len(bars) else [],
-                        "features": feats, "slow": slow}
-        return {"cycle_at": iso(cycle_at), "taken_at": iso(now), "coins": coins, "desks": self.desks()}
+                        "features": feats, "slow": slow, "chart": chart}
+        return {"cycle_at": iso(cycle_at), "taken_at": iso(now), "coins": coins, "desks": self.desks(),
+                "news": news.for_snapshot(self.conn, now)}
 
     def desks(self) -> dict:
         """What the Fund manager learns from: the return and the positions (in %) of each rule strategy."""
@@ -493,18 +505,27 @@ class Engine(Collector):
                                 "ORDER BY id DESC LIMIT 1", (sid, name)).fetchone()
         view.note = str(json.loads(row[0]).get("note_to_self", ""))[:800] if row else ""
 
+    def fetch_news(self, now: datetime) -> None:
+        """Once an hour, in the background. The agents see the headlines from the next snapshot on."""
+        every = timedelta(minutes=self.cfg.news.every_minutes)
+        if self.cfg.llm.enabled and news.NAME not in self.ai.busy and (self.news_at is None or now - self.news_at >= every):
+            self.news_at = now
+            self.ai.submit(news.next_job(self.conn, self.cfg, self.session["id"], now))
+
     def collect_ai(self) -> None:
         while not self.ai.done.empty():
             job = self.ai.done.get()
-            self.ai.busy.discard(job.agent.name)
-            name = job.agent.name
+            name = job.name
+            self.ai.busy.discard(name)
             with self.conn:
                 self.conn.executemany(
                     "INSERT INTO llm_calls (session_id, participant, cycle_at, role, model, started_at, ms, prompt, answer, "
                     "error, tokens_in, tokens_out) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
                     [(job.session_id, name, iso(job.cycle_at), c.role, self.cfg.llm.model, iso(c.started_at), c.ms, c.prompt,
                       c.answer, c.error, c.tokens_in, c.tokens_out) for c in job.chat.calls])
-            if self.session and self.session["id"] == job.session_id:      # else the money was reset meanwhile
+            if isinstance(job, news.NewsJob):
+                news.save(self.conn, job, self.cfg.symbols, self.clock())
+            elif self.session and self.session["id"] == job.session_id:    # else the money was reset meanwhile
                 self.book_decision(name, job.cycle_at, job.snap_id, job.started, job.finished, job.decision, job.view)
 
     def record_equity(self, now: datetime) -> None:
@@ -548,6 +569,7 @@ class Engine(Collector):
         if end and now >= end:
             self.end_session(now)
             return
+        self.fetch_news(now)
         if now >= self.next_cycle:
             cycle_at = self.next_cycle
             self.next_cycle += self.session["every"] * max(1, math.ceil((now - cycle_at) / self.session["every"]))

@@ -85,7 +85,7 @@ function Detail({ name, running, minTrades }) {
       )}
       <Panel title="Settings of this version">
         <dl className="summary">
-          {Object.entries(a.settings).filter(([k]) => !["idea", "prompt", "roles"].includes(k)).map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{Array.isArray(v) ? v.join(", ") : typeof v === "object" ? JSON.stringify(v) : String(v)}</dd></div>)}
+          {Object.entries(a.settings).filter(([k]) => !["idea", "prompt", "roles", "chart_lessons", "chart_rules", "news_rules"].includes(k)).map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{Array.isArray(v) ? v.join(", ") : typeof v === "object" ? JSON.stringify(v) : String(v)}</dd></div>)}
           <div><dt>Code version</dt><dd>{a.git_commit}</dd></div>
         </dl>
         {a.settings.prompt && <details><summary>Instructions given to the model</summary><pre>{a.settings.prompt}{a.settings.roles && `\n\nROLES\n${Object.values(a.settings.roles).join("\n")}`}</pre></details>}

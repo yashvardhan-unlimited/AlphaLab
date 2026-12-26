@@ -9,7 +9,7 @@ const coloured = (key, digits) => (r) => <span className={tone(r[key])}>{pct(r[k
 const COLUMNS = [
   { key: "rank", label: "#", render: (_, i) => i + 1 },
   { key: "name", label: "Participant", render: (r) => <Who name={r.name} version={r.version} /> },
-  { key: "group", label: "Type", render: (r) => ({ rules: "Rules", ai: "AI" })[r.group] ?? (r.name === "Human" ? "You" : "Yardstick") },
+  { key: "group", label: "Type", render: (r) => ({ rules: "Rules", ai: "AI", ai_plus: "AI+" })[r.group] ?? (r.name === "Human" ? "You" : "Yardstick") },
   { key: "return_pct", label: "Return", num: true, render: coloured("return_pct") },
   { key: "pnl", label: "Profit/loss", num: true, render: (r) => <Money value={r.pnl} sign /> },
   { key: "vs_btc_pct", label: "vs Hold BTC", num: true, render: coloured("vs_btc_pct") },
@@ -39,7 +39,7 @@ export function Leaderboard({ board }) {
 export function GroupedChart({ results }) {
   const groups = GROUPS.filter(([g]) => results.board.some((r) => r.group === g));
   const [group, setGroup] = useState(null);
-  const shown = group ?? (groups.some(([g]) => g === "ai") ? "ai" : groups[0]?.[0]);
+  const shown = group ?? (["ai_plus", "ai"].find((x) => groups.some(([g]) => g === x)) ?? groups[0]?.[0]);
   const names = results.board.filter((r) => r.group === shown || r.name === "Hold BTC").map((r) => r.name).sort();
   return (
     <>

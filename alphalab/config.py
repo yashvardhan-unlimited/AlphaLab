@@ -63,6 +63,11 @@ class LLMSettings(Strict):
     seed: int
 
 
+class NewsSettings(Strict):
+    every_minutes: int
+    feeds: dict[str, str]
+
+
 class CryptoConfig(Strict):
     experiment: str
     symbols: list[str]
@@ -79,6 +84,7 @@ class CryptoConfig(Strict):
     slippage_bps: float
     risk: RiskSettings
     llm: LLMSettings
+    news: NewsSettings
     session: SessionSettings
     baselines: BaselineSettings
 

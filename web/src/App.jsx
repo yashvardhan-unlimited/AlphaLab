@@ -1,17 +1,19 @@
 import { useEffect, useState } from "react";
-import { Bot, ChartCandlestick, History as HistoryIcon, LayoutDashboard, Moon, Pause, Play, Sun } from "lucide-react";
+import { Bot, ChartCandlestick, History as HistoryIcon, LayoutDashboard, Moon, Newspaper, Pause, Play, Sun } from "lucide-react";
 import { startEngine, usePoll } from "./api.js";
 import { duration } from "./format.js";
 import { ActionButton, AppContext, Note, useToasts } from "./ui.jsx";
 import Overview from "./pages/Overview.jsx";
 import Trade from "./pages/Trade.jsx";
 import Agents from "./pages/Agents.jsx";
+import News from "./pages/News.jsx";
 import History from "./pages/History.jsx";
 
 const PAGES = {
   overview: ["Overview", LayoutDashboard, Overview],
   trade: ["Trade", ChartCandlestick, Trade],
   agents: ["Agents", Bot, Agents],
+  news: ["News", Newspaper, News],
   history: ["History", HistoryIcon, History],
 };
 

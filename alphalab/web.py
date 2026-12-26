@@ -28,7 +28,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from alphalab import ledger, stats, store
+from alphalab import ledger, news, stats, store
 from alphalab.config import ROOT, load_config
 from alphalab.engine import HUMAN, HumanOrder
 from alphalab.execution import Costs, buy_calc, holdings_value, liquidation_value, sell_calc
@@ -149,10 +149,11 @@ def participants(conn, sid: int) -> dict[str, dict]:
 
 
 def group_of(p: dict) -> str:
-    """How the panel sorts participants: you and the yardsticks, rule agents, AI agents, random agents."""
+    """How the panel sorts participants: you and the yardsticks, rule agents, two kinds of AI agents, random agents."""
     if p["kind"] != "agent":
         return "random" if p["kind"] == "random" else "yardstick"
-    return "ai" if "model" in json.loads(p["settings"]) else "rules"
+    settings = json.loads(p["settings"])
+    return "rules" if "model" not in settings else "ai_plus" if {"chart_lessons", "news_feeds"} & set(settings) else "ai"
 
 
 def llm_state(conn, sid: int) -> dict | None:
@@ -376,6 +377,19 @@ def get_finished(conn) -> int:
 def across():
     with db() as conn:
         return rows(cached((cfg().db_path, "across", get_finished(conn)), 30, lambda: stats.across_sessions(conn)))
+
+
+@app.get("/api/news")
+def news_page():
+    """The headlines the AI agents read, and what prices did afterwards."""
+    with db() as conn:
+        run = conn.execute("SELECT finished_at, new_items, problems, fear_greed, fear_greed_label FROM news_runs "
+                           "ORDER BY id DESC LIMIT 1").fetchone()
+        return {"last_run": dict(zip(("finished_at", "new_items", "problems", "fear_greed", "fear_greed_label"), run)) if run else None,
+                "every_minutes": cfg().news.every_minutes, "min_cases": news.MIN_CASES, "effects": news.effects(conn),
+                "items": rows(pd.read_sql_query(
+                    "SELECT id, link, source, title, published_at, coins, category, mood, importance, before_1h, after_1h, after_4h "
+                    "FROM news ORDER BY published_at DESC LIMIT 300", conn))}
 
 
 @app.get("/api/log")

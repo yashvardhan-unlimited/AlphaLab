@@ -49,6 +49,23 @@ crypto:
     context_tokens: 8192
     seed: 7
 
+  # News for the AI agents (only fetched while llm.enabled is true). Public RSS feeds, checked 2026-12-26.
+  news:
+    every_minutes: 60
+    feeds:
+      CoinDesk: https://www.coindesk.com/arc/outboundfeeds/rss/
+      Cointelegraph: https://cointelegraph.com/rss
+      Decrypt: https://decrypt.co/feed
+      The Block: https://www.theblock.co/rss.xml
+      Bitcoin Magazine: https://bitcoinmagazine.com/feed
+      CryptoSlate: https://cryptoslate.com/feed/
+      BeInCrypto: https://beincrypto.com/feed/
+      U.Today: https://u.today/rss
+      CryptoPotato: https://cryptopotato.com/feed/
+      NewsBTC: https://www.newsbtc.com/feed/
+      SEC: https://www.sec.gov/news/pressreleases.rss            # only items about crypto are kept
+      Fed: https://www.federalreserve.gov/feeds/press_all.xml     # only crypto and interest-rate items are kept
+
   session:
     starting_cash: 10000        # USDT, default for everyone
     decision_minutes: 5

@@ -14,6 +14,7 @@ from pathlib import Path
 
 from alphalab.calendars import UTC
 from alphalab.config import ROOT
+from alphalab.news import SCHEMA as NEWS_SCHEMA
 from alphalab.store import iso, utc_now
 
 SCHEMA = """
@@ -99,7 +100,7 @@ CREATE INDEX IF NOT EXISTS new_commands ON commands (status) WHERE status = 'new
 
 
 def init(conn) -> None:
-    conn.executescript(SCHEMA)
+    conn.executescript(SCHEMA + NEWS_SCHEMA)
 
 
 def engine_lock(db_path: str):

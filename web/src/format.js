@@ -40,10 +40,11 @@ export const tone = (x) => (missing(x) || Math.abs(x) < 0.005 ? "" : x > 0 ? "up
 /** Each participant keeps one colour everywhere (see --who-* in styles.css). */
 const COLOURS = {
   Human: "human", "Hold BTC": "btc", "Equal-weight hold": "equal", "Mean reversion": "mean",
-  // rule agents and AI agents are never in the same chart, so both groups use the same six colours
+  // the three groups of agents are never in the same chart, so they use the same six colours
   "Trend breakout": "equal", "Dip buyer": "mean", "Volume surge": "a", "Momentum rotation": "b", "Safe basket": "c",
   Committee: "d", "Fund manager": "human",
   "AI Solo": "equal", "AI Scholar": "mean", "AI Thinker": "a", "AI Learner": "b", "AI Team": "c", "AI Reviewer": "d",
+  "AI Chartist": "equal", "AI Newsreader": "mean", "AI Professor": "a", "AI Research Team": "c",
 };
-export const GROUPS = [["yardstick", "You and the yardsticks"], ["rules", "Rule agents"], ["ai", "AI agents"]];
+export const GROUPS = [["yardstick", "You and the yardsticks"], ["rules", "Rule agents"], ["ai", "AI agents"], ["ai_plus", "AI with charts and news"]];
 export const colour = (name) => `var(--who-${COLOURS[name] ?? "random"})`;
