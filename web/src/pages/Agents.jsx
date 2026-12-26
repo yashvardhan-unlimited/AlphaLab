@@ -52,6 +52,7 @@ function Detail({ name, running, minTrades }) {
             ]} />
           </Panel>
           <Panel title="Decisions" aside={<Segmented label="Show" value={filter} onChange={setFilter} options={[["all", "All"], ["trades", "Trades"], ["HOLD", "Hold"], ["rejected", "Rejected"]]} />}>
+            {a.decisions?.[0]?.thinking && <p className="muted small">Latest thinking: {a.decisions[0].thinking}</p>}
             <Table tall rows={decisions} rowKey={(d) => `${d.id} ${d.symbol}`} empty="No decisions of this kind yet." columns={[
               { key: "cycle_at", label: "Time (IST)", render: (d) => dateTime(d.cycle_at) },
               { key: "side", label: "Decision", render: (d) => (d.side === "HOLD" ? <span className="muted">Hold</span> : `${d.side === "BUY" ? "Buy" : "Sell"} ${coin(d.symbol)}`) },

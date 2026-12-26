@@ -6,7 +6,7 @@ from datetime import timedelta
 import pytest
 
 from alphalab import ledger, store
-from alphalab.agents import Decision, Proposal
+from alphalab.agents import Agent, Decision, Proposal
 from alphalab.engine import HUMAN, Engine
 from alphalab.execution import Costs, buy_calc
 from alphalab.llm import LLMError
@@ -416,7 +416,7 @@ def test_stop_command_stops_once(rig):
     rig.tick("2026-12-24 10:00:02")                                        # not again after the next start
 
 
-class FakeAI:
+class FakeAI(Agent):
     """A stand-in AI agent: buys ETH once. `block` keeps it thinking until the test lets it go."""
     name, kind, every, uses_llm, stop_exempt, cap_exempt = "AI Solo", "agent", 1, True, False, False
 

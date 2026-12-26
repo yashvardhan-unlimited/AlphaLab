@@ -159,7 +159,7 @@ def test_never_disturbs_someone_else_on_the_shared_gpu(monkeypatch, loaded, mess
 def test_all_ai_agents_have_different_settings():
     on = CFG.model_copy(update={"llm": CFG.llm.model_copy(update={"enabled": True})})
     agents = ai_agents.ai_agents(on)
-    assert len({json.dumps(a.settings()) for a in agents}) == len(agents) == 11
+    assert len({json.dumps(a.settings()) for a in agents}) == len(agents) == 12
 
 
 # ---------- backtest ----------

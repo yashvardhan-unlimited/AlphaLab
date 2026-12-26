@@ -30,11 +30,12 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Literal
 
+import pandas as pd
 from pydantic import BaseModel, Field, model_validator
 
-from alphalab import ledger, news, stats, store
+from alphalab import ledger, news, quant, stats, store
 from alphalab.agents import Agent, Decision, View, baseline_agents, random_agents
-from alphalab.ai_agents import ai_agents
+from alphalab.ai_agents import ai_agents, leans
 from alphalab.binance import BinanceProvider, Quote
 from alphalab.calendars import fmt_ist
 from alphalab.charts import chart_facts
@@ -180,6 +181,7 @@ class Engine(Collector):
         self.agents = known_agents(cfg)
         self.ai = AIWorker(clock)
         self.recent: dict[str, deque] = defaultdict(lambda: deque(maxlen=2000))  # for click-time fills
+        self.hourly = (None, pd.DataFrame(), None)      # (newest bars, closing prices, quant.state): see hourly_model
         self.last_equity_at: datetime | None = None
         self.last_status_at: datetime | None = None
         self.load_state()
@@ -394,6 +396,20 @@ class Engine(Collector):
 
     # ---------- decision cycles ----------
 
+    def hourly_model(self, now: datetime) -> dict | None:
+        """The numbers of the Quant agents from the stored 1-hour bars. Calculated again only when a new bar has arrived."""
+        newest = [store.last_bar_start(self.conn, s, "1h") for s in self.cfg.symbols]
+        if newest != self.hourly[0]:
+            since = now - timedelta(days=self.cfg.hourly_days)
+            close = pd.DataFrame({s: store.bars_available_at(self.conn, CAL, s, "1h", now, start=since)["close"] for s in self.cfg.symbols})
+            if len(close):
+                close = close.asfreq("1h")
+                close.index += timedelta(hours=1)                    # label a price with the time at which it was known
+            state = quant.state(quant.model(close.to_numpy(float)), -1, self.cfg.symbols) if len(close) else None
+            self.hourly = (newest, close, state)
+        _, close, state = self.hourly
+        return state if len(close) and now - close.index[-1] < timedelta(hours=3) else None      # old prices = no opinion
+
     def build_snapshot(self, cycle_at: datetime, now: datetime) -> dict:
         coins = {}
         since = now - timedelta(minutes=5 * (SLOW_BARS + 5))
@@ -415,7 +431,7 @@ class Engine(Collector):
                         "closes_5m": [round(float(c), 8) for c in bars["close"].tail(24)] if len(bars) else [],
                         "features": feats, "slow": slow, "chart": chart}
         return {"cycle_at": iso(cycle_at), "taken_at": iso(now), "coins": coins, "desks": self.desks(),
-                "news": news.for_snapshot(self.conn, now)}
+                "news": news.for_snapshot(self.conn, now), "quant": self.hourly_model(now)}
 
     def desks(self) -> dict:
         """What the Fund manager learns from: the return and the positions (in %) of each rule strategy."""
@@ -458,6 +474,8 @@ class Engine(Collector):
             if agent.uses_llm:
                 if name not in self.ai.busy:             # still thinking about the last round: skip this one
                     self.add_memory(name, view)
+                    if agent.forecasts:
+                        view.record = self.past_forecasts(name)
                     ai_jobs.append(AIJob(agent, sid, cycle_at, snap_id, json.loads(text), view, Chat(self.cfg.llm)))
                 continue
             started = self.clock()
@@ -508,6 +526,21 @@ class Engine(Collector):
         row = self.conn.execute("SELECT answer FROM llm_calls WHERE session_id=? AND participant=? AND error IS NULL "
                                 "ORDER BY id DESC LIMIT 1", (sid, name)).fetchone()
         view.note = str(json.loads(row[0]).get("note_to_self", ""))[:800] if row else ""
+
+    def past_forecasts(self, name: str) -> list[tuple]:
+        """Every earlier forecast of this version of the agent, also from earlier rounds of the game, next to what happened."""
+        out = []
+        for answer, started, ms, snap in self.conn.execute(
+                "SELECT c.answer, c.started_at, c.ms, s.content FROM llm_calls c "
+                "JOIN participants p ON p.session_id = c.session_id AND p.name = c.participant "
+                "JOIN snapshots s ON s.session_id = c.session_id AND s.cycle_at = c.cycle_at "
+                "WHERE c.participant=? AND p.version_id=? AND c.role='forecaster' AND c.error IS NULL",
+                (name, self.parts[name]["version_id"])):
+            said = json.loads(snap).get("quant")
+            said_at = pd.Timestamp(started) + timedelta(milliseconds=ms)
+            if said and (row := quant.scored(said, leans(answer), said_at, self.hourly[1])):
+                out.append(row)
+        return out
 
     def fetch_news(self, now: datetime) -> None:
         """Once an hour, in the background. The agents see the headlines from the next snapshot on."""

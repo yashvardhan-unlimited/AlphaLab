@@ -15,8 +15,9 @@ crypto:
   # If they stop working, the main ones are https://api.binance.com and wss://stream.binance.com:9443
   rest_url: https://data-api.binance.vision
   ws_url: wss://data-stream.binance.vision
-  intervals: ["1m", "5m"]
+  intervals: ["1m", "5m", "1h"]
   backfill_days: 30             # history fetched on first start
+  hourly_days: 180              # the same for the 1-hour bars: the Quant agents look back for months
   quote_max_age_seconds: 10     # older bid/ask = stale = no trading
   # PC clock vs Binance; larger = no trading. Orders, clicks and quotes are all timed by the PC clock, so a slow
   # drift can't make a fill unfair. Was 1000 until 2026-12-26, when a drift of 0.1 s per hour stopped trading.

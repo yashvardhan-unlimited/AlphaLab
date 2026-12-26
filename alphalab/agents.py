@@ -36,6 +36,7 @@ class View:
     cost: dict[str, float] = field(default_factory=dict)      # average price paid per coin, fees included
     closed: list[str] = field(default_factory=list)           # its last closed trades, in words
     note: str = ""                                            # what it wrote to itself last time
+    record: list[tuple] = field(default_factory=list)         # AI Quant: its old forecasts and what happened (quant.scored)
 
 
 class Agent:
@@ -45,6 +46,7 @@ class Agent:
     cap_exempt = False
     every = 1            # decide at every n-th decision round
     uses_llm = False     # True = decides in the background, see ai_agents.py
+    forecasts = False    # True = its forecasts are compared with real prices, see quant.scored
 
     def settings(self) -> dict:
         """Everything that defines this agent's behaviour. A change here = a new version."""

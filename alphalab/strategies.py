@@ -8,6 +8,9 @@ Because the answers depend only on the snapshot, other agents (Committee, AI Rev
 """
 import math
 
+import numpy as np
+
+from alphalab import quant
 from alphalab.agents import Agent, Decision, Proposal
 
 PER_COIN_MAX = 22          # % of the portfolio; a little below the 25% risk limit
@@ -235,5 +238,43 @@ class PatientRules(TrendBreakout):
         return super().leave(c, snap)
 
 
+class QuantTrader(Agent):
+    """Pure mathematics, every 4 hours: a trend score per coin (four speeds, 1 to 24 days), positions sized by risk with the
+    covariance of all coins, and a no-trade band against costs. No uptrend = cash. Tested on 2021 to 2026, see quant.py."""
+    name, kind, every = "Quant", "agent", 48
+    stop = 20.0             # a safety net for crashes only: the trend score normally leaves long before
+
+    def settings(self):
+        return {"type": "QuantTrader", "idea": " ".join(self.__doc__.split()), "every": self.every, "stop_loss_pct": self.stop,
+                "speeds_hours": [list(s) for s in quant.SPEEDS], "vol_span": quant.VOL_SPAN, "cov_span": quant.COV_SPAN,
+                "target_vol": quant.TARGET_VOL, "cap": quant.CAP, "band": quant.BAND, "smallest": quant.SMALLEST}
+
+    def decide(self, snap, view, cycle_at, extra: dict[str, float] | None = None):
+        """extra: what somebody else (AI Quant) wants to add to the trend score of a coin."""
+        q = snap.get("quant")
+        if not q:
+            return Decision(reason="not enough hourly price history, so hold")
+        names, sd = q["symbols"], np.array(q["vol_hour"])
+        score = np.clip(np.array(q["forecast"]) + [(extra or {}).get(s, 0.0) for s in names], -1, 1)
+        now = np.array([view.qty.get(s, 0) * (snap["coins"][s]["bid"] or 0) / view.value for s in names])
+        new = quant.rebalance(now, quant.target_weights(score, np.array(q["corr"]) * np.outer(sd, sd)))
+        sells, buys = [], []
+        for s, f, a, b in zip(names, score, now, new):
+            if not snap["coins"][s]["tradable"] or a == b:
+                continue
+            why = f"trend score {f:+.2f}: from {a:.1%} to {b:.1%} of the portfolio"
+            if b < a:
+                sells.append(Proposal(symbol=s, action="SELL", size_pct=round(100 * (a - b) / a, 2), reason=why))
+            else:
+                buys.append((s, 100 * (b - a), why))
+        # sales pay out only after this decision, so buys share the cash that is there now; the rest follows in 4 hours
+        fits = min(1.0, 99.9 * view.cash / view.value / max(1e-9, sum(size for _, size, _ in buys)))
+        buys = [Proposal(symbol=s, action="BUY", size_pct=round(size * fits, 2), stop_loss_pct=self.stop, reason=why)
+                for s, size, why in buys if size * fits >= 100 * quant.SMALLEST]
+        up = sorted(zip(score, names), reverse=True)[:3]
+        return Decision(sells + buys, f"{(score > 0).sum()} of {len(names)} coins trend up; strongest: "
+                        + ", ".join(f"{s.removesuffix('USDT')} {f:+.2f}" for f, s in up))
+
+
 def strategy_agents() -> list[Agent]:
-    return members() + [Committee(), FundManager(), PatientRules()]
+    return members() + [Committee(), FundManager(), PatientRules(), QuantTrader()]

@@ -164,8 +164,8 @@ def group_of(p: dict) -> str:
     """How the panel sorts participants: you and the yardsticks, rule agents, two kinds of AI agents, random agents."""
     if p["kind"] != "agent":
         return "random" if p["kind"] == "random" else "yardstick"
-    if p["name"].startswith("Patient"):
-        return "patient"                          # the twins, with and without AI, belong in one chart
+    if p["name"] in ("Patient rules", "Patient Trader", "Quant", "AI Quant"):
+        return "twins"                            # the same rules with and without AI belong in one chart
     settings = json.loads(p["settings"])
     return "rules" if "model" not in settings else "ai_plus" if {"chart_lessons", "news_feeds"} & set(settings) else "ai"
 
@@ -339,7 +339,7 @@ def agent(name: str):
         if not hidden:
             out["decisions"] = rows(pd.read_sql_query(
                 "SELECT d.id, d.cycle_at, d.finished_at, COALESCE(o.side, 'HOLD') AS side, o.symbol, o.status, "
-                "COALESCE(o.reason, d.reason) AS reason, o.status_reason, f.price, f.qty, f.fee FROM decisions d "
+                "COALESCE(o.reason, d.reason) AS reason, d.reason AS thinking, o.status_reason, f.price, f.qty, f.fee FROM decisions d "
                 "LEFT JOIN orders o ON o.decision_id = d.id LEFT JOIN fills f ON f.order_id = o.id "
                 "WHERE d.session_id=? AND d.participant=? ORDER BY d.id DESC, o.id LIMIT 1000",
                 conn, params=(session["id"], name)))

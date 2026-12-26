@@ -76,6 +76,7 @@ class CryptoConfig(Strict):
     ws_url: str
     intervals: list[str]
     backfill_days: int
+    hourly_days: int
     quote_max_age_seconds: float
     max_clock_offset_ms: float
     clock_check_minutes: int

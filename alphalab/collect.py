@@ -103,7 +103,7 @@ class Collector:
         for symbol in self.cfg.symbols:
             for interval in self.cfg.intervals:
                 last = store.last_bar_start(self.conn, symbol, interval)
-                start = last or now - timedelta(days=self.cfg.backfill_days)
+                start = last or now - timedelta(days=self.cfg.hourly_days if interval == "1h" else self.cfg.backfill_days)
                 total += self._fetch_and_save(symbol, interval, start, now)
         store.log_health(self.conn, "backfill", total)
         return total

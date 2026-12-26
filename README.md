@@ -50,8 +50,35 @@ To try things without touching the real database, set another one in the termina
   before it decides), Research Team (chart reader, news reader, library, optimist, sceptic, manager).
 - **Patient twins:** Patient rules (Trend breakout, only every 4 hours, in cash while Bitcoin is below its 200-hour average) and Patient
   Trader (the same rules, but the AI may block a buy because of serious bad news). The difference between them is what the AI adds.
+- **Quant twins:** Quant (only mathematics, see below) and AI Quant (the same mathematics; the AI forecasts each coin, and its forecasts
+  count only as much as they have proven to be worth).
 
 AI agents decide every 15 minutes, one request at a time. If another model is loaded on the shared GPU, or there is no valid answer, they hold.
+
+## The mathematics of the Quant twins
+
+`alphalab/quant.py`, decided every 4 hours from 1-hour prices:
+
+1. **Trend score:** fast average minus slow average of the log price, divided by what that difference would normally be if the price moved
+   at random. Near 0 = no trend. The average of four speeds (1 to 24 days) is used.
+2. **Size by risk:** wild coins get less money, and coins that move together count as one bet. No uptrend = cash.
+3. **No-trade band:** a difference of up to about 2% of the portfolio is not worth the fee.
+4. **Trust (AI Quant):** every forecast of the model is compared with the real price 24 hours later. Its influence starts at zero and grows
+   only with its record. Expect months, not days, before that says much.
+
+`scripts/test_quant.py` compared the ideas on six years of hourly prices, after costs. The three periods were fixed beforehand and the exam
+was run once, with the finished rules:
+
+| Sharpe ratio (worst drop) | design 2021-23 | check 2024-mid 2025 | exam mid 2025-2026 |
+|---|---|---|---|
+| Hold BTC | 0.44 (-77%) | 1.46 (-32%) | -0.93 (-67%) |
+| Equal-weight hold | 0.90 (-87%) | 0.86 (-57%) | 0.97 (-63%) |
+| Patient rules | 1.01 (-41%) | 1.30 (-26%) | 0.96 (-28%) |
+| **Quant** | **1.36 (-17%)** | **1.20 (-16%)** | **1.14 (-15%)** |
+
+Rejected because they did not help in both design and check: Markowitz optimiser, hidden Markov regimes, HAR volatility
+(`scripts/quant_ideas.py`). Careful: the coins were chosen in 2026, which flatters all these results. Without the three best coins of the
+period Quant made 14% (design) and 8% (exam) a year instead of 33% and 23%. The past is not a promise.
 
 ## What the AI agents learn from
 

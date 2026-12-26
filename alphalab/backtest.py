@@ -14,9 +14,9 @@ from datetime import timedelta
 import numpy as np
 import pandas as pd
 
-from alphalab import store
+from alphalab import quant, store
 from alphalab.agents import Agent, HoldBTC, EqualWeightHold, MeanReversion, View
-from alphalab.config import CryptoConfig, load_config
+from alphalab.config import ROOT, CryptoConfig, load_config
 from alphalab.execution import Costs, buy_calc, liquidation_value, sell_calc
 from alphalab.features import add_features, slow_features
 from alphalab.ledger import Portfolio
@@ -40,7 +40,16 @@ def load(conn, symbols: list[str]) -> dict[str, dict]:
         data[s] = {"open": b["open"].to_numpy(), "low": b["low"].to_numpy(), "close": b["close"].to_numpy(),
                    "last": b["close"].ffill().to_numpy(), "slow": slow.to_numpy(), "z": fast["zscore_20"].to_numpy(),
                    "names": list(slow.columns)}
-    return {"clock": clock, "coins": data}
+    return {"clock": clock, "coins": data, "hourly": hourly(symbols, clock[0])}
+
+
+def hourly(symbols: list[str], first) -> dict | None:
+    """The numbers of the Quant agents, from scripts/get_history.py --interval 1h (None = not downloaded)."""
+    if not (ROOT / "data/history_1h.db").exists():
+        return None
+    conn = store.connect("data/history_1h.db")
+    close = pd.DataFrame({s: store.load_bars(conn, s, "1h", start=first - timedelta(days=200))["close"] for s in symbols}).asfreq("1h")
+    return {"known_at": close.index + timedelta(hours=1), "model": quant.model(close.to_numpy(float)), "symbols": symbols}
 
 
 def snapshot(data: dict, i: int) -> dict:
@@ -51,6 +60,13 @@ def snapshot(data: dict, i: int) -> dict:
         coins[s] = {"tradable": bool(ok), "bid": float(d["last"][i]), "ask": float(d["last"][i]), "slow": slow,
                     "features": {"zscore_20": None if d["z"][i] != d["z"][i] else float(d["z"][i])}}
     return {"coins": coins}
+
+
+def quant_state(data: dict, i: int) -> dict | None:
+    """The newest hour that was over at the end of 5-minute bar i."""
+    h = data.get("hourly")
+    t = h["known_at"].searchsorted(data["clock"][i] + timedelta(minutes=5), side="right") - 1 if h else -1
+    return quant.state(h["model"], t, h["symbols"]) if t >= 0 else None
 
 
 def desks(books: dict, bids: dict, fee: float) -> dict:
@@ -116,6 +132,7 @@ def simulate(cfg: CryptoConfig, data: dict, agents: list[Agent], start: int, end
         if due:
             snap = snapshot(data, i)
             snap["desks"] = desks(books, bids, costs.fee_rate) if any(a.name == "Fund manager" for a in due) else {}
+            snap["quant"] = quant_state(data, i) if any(a.name == "Quant" for a in due) else None
             for a in due:
                 b = books[a.name]
                 view = View(b.cash, dict(b.qty), liquidation_value(b.cash, b.qty, bids, costs.fee_rate))

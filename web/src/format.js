@@ -45,7 +45,7 @@ const COLOURS = {
   Committee: "d", "Fund manager": "human",
   "AI Solo": "equal", "AI Scholar": "mean", "AI Thinker": "a", "AI Learner": "b", "AI Team": "c", "AI Reviewer": "d",
   "AI Chartist": "equal", "AI Newsreader": "mean", "AI Professor": "a", "AI Research Team": "c",
-  "Patient rules": "equal", "Patient Trader": "c",
+  "Patient rules": "equal", "Patient Trader": "c", Quant: "mean", "AI Quant": "a",
 };
-export const GROUPS = [["yardstick", "You and the yardsticks"], ["rules", "Rule agents"], ["ai", "AI agents"], ["ai_plus", "AI with charts and news"], ["patient", "Patient twins"]];
+export const GROUPS = [["yardstick", "You and the yardsticks"], ["rules", "Rule agents"], ["ai", "AI agents"], ["ai_plus", "AI with charts and news"], ["twins", "Twins: with and without AI"]];
 export const colour = (name) => `var(--who-${COLOURS[name] ?? "random"})`;

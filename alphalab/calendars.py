@@ -11,7 +11,7 @@ from alphalab.config import NSEConfig
 from alphalab.market_time import IST
 
 UTC = timezone.utc
-MINUTES = {"1m": 1, "5m": 5, "15m": 15}
+MINUTES = {"1m": 1, "5m": 5, "15m": 15, "1h": 60}
 
 
 def fmt_ist(t: datetime) -> str:
