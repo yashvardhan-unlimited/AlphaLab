@@ -48,6 +48,8 @@ To try things without touching the real database, set another one in the termina
   optimist, sceptic, manager), Reviewer (approves or rejects what the rules propose).
 - **AI with charts and news:** Chartist (+ chart patterns), Newsreader (+ news), Professor (+ both, and it looks things up in the library
   before it decides), Research Team (chart reader, news reader, library, optimist, sceptic, manager).
+- **Patient twins:** Patient rules (Trend breakout, only every 4 hours, in cash while Bitcoin is below its 200-hour average) and Patient
+  Trader (the same rules, but the AI may block a buy because of serious bad news). The difference between them is what the AI adds.
 
 AI agents decide every 15 minutes, one request at a time. If another model is loaded on the shared GPU, or there is no valid answer, they hold.
 

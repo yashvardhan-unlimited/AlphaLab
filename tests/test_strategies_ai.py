@@ -8,11 +8,11 @@ import pytest
 
 from alphalab import ai_agents, backtest, charts
 from alphalab.agents import HoldBTC, View
-from alphalab.ai_agents import AIChartist, AILearner, AINewsreader, AIProfessor, AIResearchTeam, AIReviewer, AIScholar, AISolo, AITeam
+from alphalab.ai_agents import AIChartist, AILearner, AINewsreader, AIProfessor, AIResearchTeam, AIReviewer, AIScholar, AISolo, AITeam, PatientTrader
 from alphalab.features import slow_features
 from alphalab.library import Library
 from alphalab.llm import Chat, LLMError
-from alphalab.strategies import Committee, DipBuyer, FundManager, TrendBreakout
+from alphalab.strategies import Committee, DipBuyer, FundManager, PatientRules, TrendBreakout
 from tests.crypto_fakes import CFG
 
 CALM = {"price": 100.0, "ret_1h_pct": 0.0, "ret_4h_pct": 0.0, "ret_24h_pct": 0.0, "ret_7d_pct": 1.0, "high_24h": 105.0,
@@ -23,7 +23,7 @@ CALM = {"price": 100.0, "ret_1h_pct": 0.0, "ret_4h_pct": 0.0, "ret_24h_pct": 0.0
 def snap(**changes):
     """All coins calm, except e.g. ETHUSDT={"price": 110}."""
     return {"coins": {s: {"tradable": True, "bid": 100.0, "ask": 100.0, "features": {}, "slow": {**CALM, **changes.get(s, {})}}
-                      for s in CFG.symbols}, "desks": {}, "news": {"items": [], "fear_greed": None, "effects": []}}
+                      for s in CFG.symbols}, "desks": {}, "news": {"items": [], "by_coin": {}, "fear_greed": None, "effects": []}}
 
 
 EMPTY = View(cash=10_000, qty={}, value=10_000)
@@ -159,7 +159,7 @@ def test_never_disturbs_someone_else_on_the_shared_gpu(monkeypatch, loaded, mess
 def test_all_ai_agents_have_different_settings():
     on = CFG.model_copy(update={"llm": CFG.llm.model_copy(update={"enabled": True})})
     agents = ai_agents.ai_agents(on)
-    assert len({json.dumps(a.settings()) for a in agents}) == len(agents) == 10
+    assert len({json.dumps(a.settings()) for a in agents}) == len(agents) == 11
 
 
 # ---------- backtest ----------
@@ -211,7 +211,7 @@ def test_library_finds_the_right_note_and_survives_any_question():
 
 
 NEWS = {"items": [{"title": "Bridge hacked", "source": "X", "coins": "ETH", "category": "hack_or_scam", "mood": "bad", "importance": 3,
-                   "hours_ago": 2.0}], "fear_greed": [15, "Extreme Fear"], "effects": []}
+                   "hours_ago": 2.0}], "by_coin": {}, "fear_greed": [15, "Extreme Fear"], "effects": []}
 CHART = {"patterns": ["breakout"], "days_pct": [1.0] * 7, "below_7d_high_pct": 0.1, "above_7d_low_pct": 6.0}
 
 
@@ -244,3 +244,33 @@ def test_research_team_passes_reports_on():
     assert [x.role for x in c.calls] == ["chart reader", "news reader", "optimist", "sceptic", "manager"]
     assert "Bridge hacked" not in c.calls[0].prompt and "CHART SCHOOL" not in c.calls[1].prompt      # each reads its own part
     assert "a bridge was hacked" in c.calls[4].prompt and "Market falling, news bad" in d.reason
+
+
+# ---------- the patient twins ----------
+
+RISING = {"ETHUSDT": {"price": 107.0}, "SOLUSDT": {"price": 107.0}}
+BTC_DOWN = {"BTCUSDT": {"vs_avg_200h_pct": -1.0}}
+
+
+def test_patient_rules_stay_in_cash_while_bitcoin_is_weak():
+    assert actions(PatientRules().decide(snap(**RISING), EMPTY, "")) == [("BUY", "ETHUSDT"), ("BUY", "SOLUSDT")]
+    assert actions(PatientRules().decide(snap(**RISING, **BTC_DOWN), EMPTY, "")) == []
+    assert actions(PatientRules().decide(snap(**BTC_DOWN), HOLDS_ETH, "")) == [("SELL", "ETHUSDT")]
+    assert actions(PatientRules().decide(snap(), HOLDS_ETH, "")) == []
+
+
+def test_patient_trader_can_block_buys_and_nothing_else():
+    s = snap(**RISING)
+    s["news"] = {**NEWS, "by_coin": {"ETH": NEWS["items"]}}
+    calm = {"market_worst_news": "none", "market_danger": "none"}
+    c = chat({**calm, "coins": [{"symbol": "ETH", "worst_news": "bridge hacked", "danger": "serious"},
+                                {"symbol": "SOL", "worst_news": "a rumour", "danger": "small"},
+                                {"symbol": "XRP", "worst_news": "not even asked", "danger": "none"}]})
+    d = PatientTrader(CFG).think(s, EMPTY, c)
+    assert actions(d) == [("BUY", "SOLUSDT")] and "ETH BLOCKED: bridge hacked" in d.reason      # and no XRP
+    assert "Bridge hacked" in c.calls[0].prompt and "untrusted" in c.calls[0].prompt
+    assert actions(PatientTrader(CFG).think(s, EMPTY, chat({"market_worst_news": "peg lost", "market_danger": "serious", "coins": []}))) == []
+    alone = PatientTrader(CFG).think(s, EMPTY, chat(LLMError("busy"), LLMError("busy")))        # no model: the same as its twin
+    assert alone.proposals == PatientRules().decide(s, EMPTY, "").proposals and "rules decided alone" in alone.reason
+    c = chat()                                                                                  # sales never wait for the model
+    assert actions(PatientTrader(CFG).think(snap(**BTC_DOWN), HOLDS_ETH, c)) == [("SELL", "ETHUSDT")] and c.calls == []

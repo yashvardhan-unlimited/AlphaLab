@@ -135,7 +135,7 @@ class AIJob:
     def run(self, clock) -> None:
         self.started = clock()
         try:
-            if self.started - self.cycle_at > AI_TOO_LATE:
+            if self.started - datetime.fromisoformat(self.snap["taken_at"]) > AI_TOO_LATE:
                 raise LLMError("the model was busy too long, prices are out of date")
             self.decision = self.agent.think(self.snap, self.view, self.chat)
         except LLMError as e:
@@ -427,6 +427,9 @@ class Engine(Collector):
                              "weights": {s: 100 * q * bids[s] / value for s, q in p.qty.items() if q > 0}}
         return out
 
+    def round_number(self, cycle_at: datetime) -> int:
+        return round((cycle_at - self.session["started_at"]) / self.session["every"])
+
     def run_cycle(self, cycle_at: datetime) -> None:
         sid, now = self.session["id"], self.clock()
         row = self.conn.execute("SELECT id, content FROM snapshots WHERE session_id=? AND cycle_at=?",
@@ -441,15 +444,15 @@ class Engine(Collector):
         if not any(c["tradable"] for c in json.loads(text)["coins"].values()):
             store.log_health(self.conn, "cycle_skipped", detail=f"session {sid} {iso(cycle_at)}: no tradable data")
             return
-        round_no = round((cycle_at - self.session["started_at"]) / self.session["every"])
+        round_no = self.round_number(cycle_at)
         ai_jobs = []
         for name, part in self.parts.items():
             agent = self.agents.get(name)
-            if agent is None or part["status"] != "running" or round_no % agent.every:
+            if agent is None or part["status"] != "running":
                 continue
-            if self.conn.execute("SELECT 1 FROM decisions WHERE session_id=? AND participant=? AND cycle_at=?",
-                                 (sid, name, iso(cycle_at))).fetchone():
-                continue  # already decided before a restart
+            last = self.conn.execute("SELECT MAX(cycle_at) FROM decisions WHERE session_id=? AND participant=?", (sid, name)).fetchone()[0]
+            if last and self.round_number(datetime.fromisoformat(last)) // agent.every >= round_no // agent.every:
+                continue  # not its turn, or already decided. A turn missed while the computer slept is made up for now
             p = self.portfolios[name]
             view = View(cash=p.cash, qty=dict(p.qty), value=self.value_of(name))
             if agent.uses_llm:
@@ -462,7 +465,8 @@ class Engine(Collector):
             finished = self.clock()                                         # fill clock starts HERE
             self.book_decision(name, cycle_at, snap_id, started, finished, decision, view)
         turn = round_no // 3 % max(1, len(ai_jobs))      # another agent goes first each time (first = freshest prices)
-        for job in ai_jobs[turn:] + ai_jobs[:turn]:
+        # agents that decide rarely come before the others: they have more to lose from a long queue
+        for job in sorted(ai_jobs[turn:] + ai_jobs[:turn], key=lambda j: -j.agent.every):
             self.ai.submit(job)
 
     def book_decision(self, name, cycle_at, snap_id, started, finished, decision: Decision, view: View) -> None:

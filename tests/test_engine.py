@@ -513,3 +513,15 @@ def test_calm_coins_can_be_valued_but_not_traded(rig):
     now = utc("2026-12-24 10:00:40")                                            # last price change 40 s ago
     assert rig.e.all_fresh(now) and rig.e.trading_blocker("ETHUSDT", now) == "quote is 40.0s old"
     assert not rig.e.all_fresh(utc("2026-12-24 10:03:00"))
+
+
+def test_a_turn_missed_while_the_computer_slept_is_made_up_for(rig):
+    rig.start([HUMAN, "Patient rules"], minutes=None)                             # decides every 48th round (4 hours)
+    turns = lambda: [t[11:16] for (t,) in rig.conn.execute("SELECT cycle_at FROM decisions WHERE participant='Patient rules' ORDER BY id")]
+    for t in ("10:05", "13:55", "14:20", "14:25", "17:55", "18:00"):               # switched off from 13:55 to 14:20
+        if t == "14:20":
+            rig.clock.t = utc("2026-12-24 14:20:00")
+            rig.e = rig.new_engine()
+        rig.quote_all(f"2026-12-24 {t}:00")
+        rig.tick(f"2026-12-24 {t}:01")
+    assert turns() == ["10:00", "14:20", "18:00"]

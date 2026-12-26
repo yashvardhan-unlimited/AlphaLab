@@ -9,7 +9,7 @@ const coloured = (key, digits) => (r) => <span className={tone(r[key])}>{pct(r[k
 const COLUMNS = [
   { key: "rank", label: "#", render: (_, i) => i + 1 },
   { key: "name", label: "Participant", render: (r) => <Who name={r.name} version={r.version} /> },
-  { key: "group", label: "Type", render: (r) => ({ rules: "Rules", ai: "AI", ai_plus: "AI+" })[r.group] ?? (r.name === "Human" ? "You" : "Yardstick") },
+  { key: "group", label: "Type", render: (r) => ({ rules: "Rules", ai: "AI", ai_plus: "AI+", patient: r.name === "Patient Trader" ? "Rules + AI" : "Rules" })[r.group] ?? (r.name === "Human" ? "You" : "Yardstick") },
   { key: "return_pct", label: "Return", num: true, render: coloured("return_pct") },
   { key: "pnl", label: "Profit/loss", num: true, render: (r) => <Money value={r.pnl} sign /> },
   { key: "vs_btc_pct", label: "vs Hold BTC", num: true, render: coloured("vs_btc_pct") },

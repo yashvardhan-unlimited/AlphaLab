@@ -213,5 +213,27 @@ class FundManager(Agent):
         return Decision(sells + kept, why)
 
 
+class PatientRules(TrendBreakout):
+    """Trend breakout with patience: looks only every 4 hours, buys only while Bitcoin is above its 200-hour average, and
+    goes to cash when Bitcoin falls below it. The twin of Patient Trader, without the AI."""
+    name = "Patient rules"
+    every = 48
+
+    def _btc(self, snap):
+        btc = usable(snap["coins"]["BTCUSDT"])
+        return btc["vs_avg_200h_pct"] if btc else None
+
+    def enter(self, c, snap):
+        btc, why = self._btc(snap), super().enter(c, snap)
+        if why and btc is not None and btc > 0:
+            return f"{why}, Bitcoin {btc:+.1f}% above its own"
+
+    def leave(self, c, snap):
+        btc = self._btc(snap)
+        if btc is not None and btc < 0:
+            return "Bitcoin fell below its 200h average: go to cash"
+        return super().leave(c, snap)
+
+
 def strategy_agents() -> list[Agent]:
-    return members() + [Committee(), FundManager()]
+    return members() + [Committee(), FundManager(), PatientRules()]

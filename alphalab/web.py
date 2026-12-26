@@ -164,6 +164,8 @@ def group_of(p: dict) -> str:
     """How the panel sorts participants: you and the yardsticks, rule agents, two kinds of AI agents, random agents."""
     if p["kind"] != "agent":
         return "random" if p["kind"] == "random" else "yardstick"
+    if p["name"].startswith("Patient"):
+        return "patient"                          # the twins, with and without AI, belong in one chart
     settings = json.loads(p["settings"])
     return "rules" if "model" not in settings else "ai_plus" if {"chart_lessons", "news_feeds"} & set(settings) else "ai"
 
