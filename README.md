@@ -80,6 +80,20 @@ Rejected because they did not help in both design and check: Markowitz optimiser
 (`scripts/quant_ideas.py`). Careful: the coins were chosen in 2026, which flatters all these results. Without the three best coins of the
 period Quant made 14% (design) and 8% (exam) a year instead of 33% and 23%. The past is not a promise.
 
+## Tested and not built: collecting funding payments
+
+Buy a coin, bet on its fall with a perpetual future of the same size, and collect the funding payments while price moves cancel out.
+`scripts/test_funding.py` (data: `scripts/get_funding.py`) tested seven versions after costs. The simplest one, always BTC and ETH,
+was chosen on the first two periods, before the exam was looked at once:
+
+| always BTC and ETH | 2021-23 | 2024 to mid 2025 | exam: mid 2025 to Dec 2026 |
+|---|---|---|---|
+| per year | 6.7% | 5.0% | 1.7% |
+| worst drop | -1.2% | -0.3% | -0.3% |
+
+It was steady, but the payments have shrunk, and lately it earned less than a US Treasury bill (about 4.3%). So there is no agent for it.
+The small drops also hide the real danger, which prices can't show: an exchange failing with the money on it.
+
 ## What the AI agents learn from
 
 - **Charts** (`alphalab/charts.py`): code finds 16 well-known patterns on 1-hour candles. `scripts/learn_charts.py` measured on our own
