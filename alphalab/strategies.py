@@ -249,15 +249,20 @@ class QuantTrader(Agent):
                 "speeds_hours": [list(s) for s in quant.SPEEDS], "vol_span": quant.VOL_SPAN, "cov_span": quant.COV_SPAN,
                 "target_vol": quant.TARGET_VOL, "cap": quant.CAP, "band": quant.BAND, "smallest": quant.SMALLEST}
 
-    def decide(self, snap, view, cycle_at, extra: dict[str, float] | None = None):
-        """extra: what somebody else (AI Quant) wants to add to the trend score of a coin."""
+    def decide(self, snap, view, cycle_at, extra: dict[str, float] | None = None, times: dict[str, float] | None = None):
+        """extra: what somebody else (AI Quant) wants to add to the trend score of a coin.
+        times: by how much somebody else (Agent 1) wants to multiply the planned size of a coin."""
         q = snap.get("quant")
         if not q:
             return Decision(reason="not enough hourly price history, so hold")
         names, sd = q["symbols"], np.array(q["vol_hour"])
         score = np.clip(np.array(q["forecast"]) + [(extra or {}).get(s, 0.0) for s in names], -1, 1)
         now = np.array([view.qty.get(s, 0) * (snap["coins"][s]["bid"] or 0) / view.value for s in names])
-        new = quant.rebalance(now, quant.target_weights(score, np.array(q["corr"]) * np.outer(sd, sd)))
+        target = quant.target_weights(score, np.array(q["corr"]) * np.outer(sd, sd))
+        if times:
+            target = np.minimum(target * [times.get(s, 1.0) for s in names], quant.CAP)
+            target /= max(1.0, target.sum())
+        new = quant.rebalance(now, target)
         sells, buys = [], []
         for s, f, a, b in zip(names, score, now, new):
             if not snap["coins"][s]["tradable"] or a == b:

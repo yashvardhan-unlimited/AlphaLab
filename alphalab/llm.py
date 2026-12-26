@@ -40,6 +40,10 @@ class Chat:
     calls: list[Call] = field(default_factory=list)
     post: object = None          # tests put a fake model here
 
+    def note(self, role: str, content: dict) -> None:
+        """Save what a member of a team found out by calculating, so the panel can show it next to the model's answers."""
+        self.calls.append(Call(role, utc_now(), prompt="", answer=json.dumps(content)))      # no prompt = not a model call
+
     def ask(self, role: str, system: str, user: str, shape: type[BaseModel]):
         messages = [{"role": "system", "content": system}, {"role": "user", "content": user}]
         problem = ""

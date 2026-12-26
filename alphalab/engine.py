@@ -47,6 +47,7 @@ from alphalab.llm import Chat, LLMError
 from alphalab.risk import EXITS, OrderRequest, RiskContext, check_order
 from alphalab.store import iso, utc_now
 from alphalab.strategies import members, strategy_agents
+from alphalab.team import AgentOne
 
 HUMAN = "Human"
 RANDOM_GROUP = "Random agents"
@@ -112,7 +113,7 @@ def known_agents(cfg: CryptoConfig) -> dict[str, Agent]:
 
 
 def named_agents(cfg: CryptoConfig) -> list[Agent]:
-    return baseline_agents(cfg) + strategy_agents() + ai_agents(cfg)
+    return baseline_agents(cfg) + strategy_agents() + ai_agents(cfg) + [AgentOne(cfg)] * cfg.llm.enabled
 
 
 @dataclass

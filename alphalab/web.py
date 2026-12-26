@@ -164,7 +164,7 @@ def group_of(p: dict) -> str:
     """How the panel sorts participants: you and the yardsticks, rule agents, two kinds of AI agents, random agents."""
     if p["kind"] != "agent":
         return "random" if p["kind"] == "random" else "yardstick"
-    if p["name"] in ("Patient rules", "Patient Trader", "Quant", "AI Quant"):
+    if p["name"] in ("Agent 1", "Patient rules", "Patient Trader", "Quant", "AI Quant"):
         return "twins"                            # the same rules with and without AI belong in one chart
     settings = json.loads(p["settings"])
     return "rules" if "model" not in settings else "ai_plus" if {"chart_lessons", "news_feeds"} & set(settings) else "ai"
@@ -173,10 +173,10 @@ def group_of(p: dict) -> str:
 def llm_state(conn, sid: int) -> dict | None:
     """How the language model is doing in this session (None = no AI agents called it yet)."""
     n, bad, ms, last = conn.execute("SELECT COUNT(*), COUNT(error), AVG(ms), MAX(started_at) FROM llm_calls "
-                                    "WHERE session_id=?", (sid,)).fetchone()
+                                    "WHERE session_id=? AND prompt != ''", (sid,)).fetchone()
     if not n:
         return None
-    model, error = conn.execute("SELECT model, error FROM llm_calls WHERE session_id=? ORDER BY id DESC LIMIT 1", (sid,)).fetchone()
+    model, error = conn.execute("SELECT model, error FROM llm_calls WHERE session_id=? AND prompt != '' ORDER BY id DESC LIMIT 1", (sid,)).fetchone()
     return {"calls": n, "failed": bad, "avg_ms": ms, "last_at": last, "model": model, "last_error": error}
 
 
@@ -347,7 +347,7 @@ def agent(name: str):
             fills = fills[fills["participant"] == name].iloc[::-1]
             out["llm_calls"] = rows(pd.read_sql_query(
                 "SELECT cycle_at, role, ms, answer, error FROM llm_calls WHERE session_id=? AND participant=? "
-                "ORDER BY id DESC LIMIT 12", conn, params=(session["id"], name)))
+                "ORDER BY id DESC LIMIT ?", conn, params=(session["id"], name, 60 if "team" in out["settings"] else 12)))
             out["fills"] = rows(fills[["filled_at", "side", "symbol", "kind", "qty", "price", "fee", "reason"]])
         return out
 

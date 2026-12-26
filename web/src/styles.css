@@ -251,3 +251,26 @@ dialog::backdrop { background: rgb(8 12 18 / 0.5); }
   .compare { grid-template-columns: minmax(0, 1fr); }
   .toasts { bottom: 76px; }
 }
+
+/* Agent 1: three members side by side */
+.team-round { display: inline-flex; align-items: center; gap: 8px; }
+.team-round select { width: auto; min-height: 32px; padding: 0 8px; }
+.team-flow { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; }
+.team-member { position: relative; display: grid; gap: 10px; align-content: start; padding: 14px 16px; border-radius: 8px; background: var(--sunken); }
+.team-member > header { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; }
+.team-member h3, .team-result h3 { margin: 0; font-size: 16px; font-weight: 600; }
+.team-member p, .team-result p { margin: 0; }
+.team-member header small, .team-list small { color: var(--ink-2); }
+.team-arrow { position: absolute; right: -18px; top: 16px; color: var(--ink-2); }
+.team-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.team-list:empty { display: none; }
+.team-list li { display: grid; }
+.team-list b small, .team-member p b small { font-weight: 400; color: inherit; }
+.team-thinking { margin: 0; padding-left: 20px; display: grid; gap: 6px; }
+.team-plan th, .team-plan td { padding: 4px 6px; background: none; position: static; }
+.team-result { display: grid; gap: 8px; }
+.team-trade { display: inline-flex; gap: 6px; align-items: center; margin-right: 18px; }
+@media (max-width: 1280px) {
+  .team-flow { grid-template-columns: minmax(0, 1fr); }
+  .team-arrow { display: none; }
+}

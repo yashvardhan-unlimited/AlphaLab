@@ -2,6 +2,7 @@ import { useState } from "react";
 import { EyeOff } from "lucide-react";
 import { usePoll } from "../api.js";
 import { coin, dateTime, GROUPS, num, pct, price, tone } from "../format.js";
+import Team from "./Team.jsx";
 import { ActionButton, Dialog, Empty, Money, Note, Panel, Segmented, Table, useApp, Who } from "../ui.jsx";
 
 function Detail({ name, running, minTrades }) {
@@ -35,6 +36,8 @@ function Detail({ name, running, minTrades }) {
       </div>
       {s.closed < minTrades && <p className="muted small">Fewer than {minTrades} closed trades: too few to judge the win rate.</p>}
 
+      {a.settings.team && <Team agent={a} />}
+
       {a.hidden ? (
         <Panel className="hidden-panel">
           <EyeOff size={22} />
@@ -62,7 +65,7 @@ function Detail({ name, running, minTrades }) {
               { key: "reason", label: "Reason", wide: true, render: (d) => <>{d.reason}{d.status_reason && <small>{d.status_reason}</small>}</> },
             ]} />
           </Panel>
-          {a.llm_calls?.length > 0 && (
+          {!a.settings.team && a.llm_calls?.length > 0 && (
             <Panel title="What the model answered" aside="Newest first">
               {a.llm_calls.map((c, i) => (
                 <details key={i}>
@@ -86,7 +89,7 @@ function Detail({ name, running, minTrades }) {
       )}
       <Panel title="Settings of this version">
         <dl className="summary">
-          {Object.entries(a.settings).filter(([k]) => !["idea", "prompt", "roles", "chart_lessons", "chart_rules", "news_rules"].includes(k)).map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{k === "news_feeds" ? Object.keys(v).join(", ") : Array.isArray(v) ? v.join(", ") : typeof v === "object" ? JSON.stringify(v) : String(v)}</dd></div>)}
+          {Object.entries(a.settings).filter(([k]) => !["idea", "prompt", "roles", "team", "chart_lessons", "chart_rules", "news_rules"].includes(k)).map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{k === "news_feeds" ? Object.keys(v).join(", ") : Array.isArray(v) ? v.join(", ") : typeof v === "object" ? JSON.stringify(v) : String(v)}</dd></div>)}
           <div><dt>Code version</dt><dd>{a.git_commit}</dd></div>
         </dl>
         {a.settings.prompt && <details><summary>Instructions given to the model</summary><pre>{a.settings.prompt}{a.settings.roles && `\n\nROLES\n${Object.values(a.settings.roles).join("\n")}`}</pre></details>}

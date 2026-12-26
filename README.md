@@ -48,6 +48,12 @@ To try things without touching the real database, set another one in the termina
   optimist, sceptic, manager), Reviewer (approves or rejects what the rules propose).
 - **AI with charts and news:** Chartist (+ chart patterns), Newsreader (+ news), Professor (+ both, and it looks things up in the library
   before it decides), Research Team (chart reader, news reader, library, optimist, sceptic, manager).
+- **Agent 1, a team of three** (`alphalab/team.py`), every 4 hours: a *Scout* (AI) reads the news, judges its impact on each coin
+  and looks twice at every alarm (`scripts/test_scout.py` checks it with invented headlines), a
+  *Mathematician* (code) measures the charts and plans how much to hold, and a *Decider* (AI) writes down its reasoning and then follows the plan,
+  goes beyond it, halves it or gets out. A step away from the plan only counts if the scout found news to support it, and a
+  confirmed danger always means out. The Agents page shows
+  all three at work, meeting by meeting. Its twin without AI is Quant.
 - **Patient twins:** Patient rules (Trend breakout, only every 4 hours, in cash while Bitcoin is below its 200-hour average) and Patient
   Trader (the same rules, but the AI may block a buy because of serious bad news). The difference between them is what the AI adds.
 - **Quant twins:** Quant (only mathematics, see below) and AI Quant (the same mathematics; the AI forecasts each coin, and its forecasts
@@ -79,6 +85,26 @@ was run once, with the finished rules:
 Rejected because they did not help in both design and check: Markowitz optimiser, hidden Markov regimes, HAR volatility
 (`scripts/quant_ideas.py`). Careful: the coins were chosen in 2026, which flatters all these results. Without the three best coins of the
 period Quant made 14% (design) and 8% (exam) a year instead of 33% and 23%. The past is not a promise.
+
+## Machine learning on charts: tested, not used
+
+`scripts/ml_ideas.py` lets seven methods learn from 53 facts per coin and hour (trend, momentum, volatility, volume, chart patterns, funding, and the coins
+as a network linked by correlation). They only ever learn from the past and then trade the next six months. Sharpe ratio after costs:
+
+| | mid 2021-23 | 2024 to mid 2025 | exam: mid 2025 to Dec 2026 |
+|---|---|---|---|
+| **Quant (no machine learning)** | **1.00** | **1.20** | **1.14** |
+| Linear regression | -0.40 | 0.81 | |
+| Look-alike charts (nearest neighbours) | -1.53 | -1.66 | |
+| Random forest | -0.05 | 1.63 | |
+| Boosted trees | 0.06 | 1.17 | |
+| Neural net | -0.32 | 1.06 | |
+| CNN on the raw graph (`scripts/deep_ideas.py`) | -2.00 | -0.77 | |
+| GRU on the raw graph | -0.36 | 0.60 | |
+| Quant + all methods, 3 days ahead, influence earned by being right | 0.99 | 1.31 | 1.00 |
+
+The last row was chosen before the exam and did not beat Quant there, so machine learning does not trade here. What did matter: changing one's mind
+at random every hour turned Quant's +33% a year (2021-23) into -5%, only through costs. That is why Agent 1 meets every 4 hours and needs evidence.
 
 ## Tested and not built: collecting funding payments
 
