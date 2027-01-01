@@ -249,6 +249,12 @@ class Engine(Collector):
     def bids(self) -> dict[str, float]:
         return {s: q.bid for s, q in self.latest.items()}
 
+    def all_priced(self) -> bool:
+        """After a start, prices arrive coin by coin. Until every coin somebody holds has one, no portfolio can be
+        valued, so nothing is decided, filled or stopped."""
+        return len(self.latest) == len(self.cfg.symbols) or all(
+            s in self.latest for p in self.portfolios.values() for s, q in p.qty.items() if q > 0)
+
     def value_of(self, name: str) -> float:
         p = self.portfolios[name]
         return liquidation_value(p.cash, p.qty, self.bids(), self.costs.fee_rate)
@@ -380,7 +386,7 @@ class Engine(Collector):
 
     def on_quote(self, q: Quote) -> None:
         self.recent[q.symbol].append(q)
-        if self.session is None:
+        if self.session is None or not self.all_priced():
             return
         for o in [o for o in self.pending.values() if o.symbol == q.symbol]:
             self.try_fill(o, q)
@@ -608,7 +614,7 @@ class Engine(Collector):
             self.end_session(now)
             return
         self.fetch_news(now)
-        if now >= self.next_cycle:
+        if now >= self.next_cycle and self.all_priced():
             cycle_at = self.next_cycle
             self.next_cycle += self.session["every"] * max(1, math.ceil((now - cycle_at) / self.session["every"]))
             self.run_cycle(cycle_at)
@@ -757,6 +763,8 @@ class Engine(Collector):
                 raise ValueError(f"{name} is stopped")
             self.set_status(name, "paused" if kind == "pause" else "running")
             return f"{name} {self.parts[name]['status']}"
+        if not self.all_priced():
+            raise ValueError("prices are still arriving after the start; try again in a few seconds")
         if kind == "close_and_stop":
             for o in [o for o in self.pending.values() if o.participant == name]:
                 self.close_order(o, "cancelled", "participant closed and stopped")

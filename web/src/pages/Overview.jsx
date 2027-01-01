@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { RotateCcw } from "lucide-react";
 import { usePoll } from "../api.js";
 import { coin, dateTime, GROUPS, num, pct, price, timeSeconds, tone } from "../format.js";
-import { ActionButton, Dialog, Empty, Money, Panel, useApp, Who } from "../ui.jsx";
+import { ActionButton, Dialog, Empty, Money, Note, Panel, useApp, Who } from "../ui.jsx";
 import { GroupedChart, Leaderboard, LuckWarning } from "./shared.jsx";
 
 function Price({ symbol, quote, blocked }) {
@@ -41,7 +41,7 @@ function Account({ a, running, hidden }) {
 
 export default function Overview() {
   const { live, setup } = useApp();
-  const { engine, session, accounts, hidden, llm } = live.data;
+  const { engine, session, accounts, hidden, llm, ai } = live.data;
   const results = usePoll(session && `results/${session.id}`, session?.status === "running" ? 10_000 : 0);
   const [resetting, setResetting] = useState(false);
   const running = session?.status === "running";
@@ -59,6 +59,7 @@ export default function Overview() {
         <span>Last price {newest ? timeSeconds(newest) : "–"} IST</span>
         <span>Clock {engine.clock_offset_ms === null ? "unknown" : `${num(Math.abs(engine.clock_offset_ms), 0)} ms ${engine.clock_offset_ms >= 0 ? "ahead of" : "behind"} the exchange`}</span>
         {llm ? <span className={llm.last_error ? "down" : ""} title={llm.last_error ?? undefined}>AI {llm.model}: {llm.calls} calls, {num(llm.avg_ms / 1000, 1)} s each{llm.failed > 0 && `, ${llm.failed} failed`}</span> : <span>AI not used yet</span>}
+        {ai.rounds > 0 && <span className={ai.missed ? "down" : ""}>AI missed {ai.missed} of {ai.rounds} rounds</span>}
       </p>
 
       {!session ? (
@@ -83,6 +84,9 @@ export default function Overview() {
               <Panel title="Leaderboard">
                 <Leaderboard board={results.data.board} />
                 <LuckWarning results={results.data} />
+                {ai.missed > ai.rounds / 10 && (
+                  <Note kind="warn">The AI gave no answer in {ai.missed} of {ai.rounds} rounds, so this table says little about the AI agents.</Note>
+                )}
               </Panel>
             </>
           )}

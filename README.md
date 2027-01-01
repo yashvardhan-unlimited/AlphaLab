@@ -32,6 +32,14 @@ cd web; npm install; npm run build; cd ..               # build the interface (n
 Trading runs until you stop it. While the computer sleeps or is off nothing trades; it continues afterwards. **Reset
 money** in the panel puts everyone back to the original amount; earlier results stay in History.
 
+**Start with Windows:** press Win+R, type `shell:startup`, and put a shortcut there to `.venv\Scripts\pythonw.exe -m alphalab.web --no-browser`
+that starts in this folder. Delete the shortcut to undo it.
+
+**The AI connection** (`alphalab/tunnel.py`): if the model runs on another computer, write its address as one line, `name@computer`, into
+`data/tunnel.txt` (not in git). AlphaLab then opens the SSH tunnel itself, looks every 15 seconds whether the AI answers, and connects
+again when the line is lost. It never types a password, so your SSH key must be allowed on that computer. While the AI is offline every
+page says so, and Overview counts the rounds it missed.
+
 Settings live in `config.yaml`. After changing one: `--stop`, then `--reset`, because a round can't continue with
 different rules. After changing code: `--stop`, then start the panel again. Data goes to `data/` (not in git). Times are stored in UTC and shown in IST.
 

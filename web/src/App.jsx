@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Bot, ChartCandlestick, History as HistoryIcon, LayoutDashboard, Moon, Newspaper, Pause, Play, Sun } from "lucide-react";
 import { startEngine, usePoll } from "./api.js";
-import { duration } from "./format.js";
+import { dateTime, duration } from "./format.js";
 import { ActionButton, AppContext, Note, useToasts } from "./ui.jsx";
 import Overview from "./pages/Overview.jsx";
 import Trade from "./pages/Trade.jsx";
@@ -64,6 +64,17 @@ function EngineProblem({ engine, toast }) {
   );
 }
 
+/** Shown on every page: without the model, the AI agents are not really playing. */
+function AIProblem({ ai }) {
+  if (ai?.online !== false) return null;
+  return (
+    <Note kind="bad">
+      <b>AI offline.</b> {ai.message} Until it is back, the AI agents only hold or follow their rules without AI.
+      {ai.last_answer && <> Last answer: {dateTime(ai.last_answer)} IST.</>}
+    </Note>
+  );
+}
+
 export default function App() {
   const [page = "overview", detail] = useRoute();
   const live = usePoll("live", 1000);
@@ -112,6 +123,7 @@ export default function App() {
         <main>
           {error && <Note kind="bad">{error.message}</Note>}
           {live.data && <EngineProblem engine={live.data.engine} toast={toast} />}
+          <AIProblem ai={live.data?.ai} />
           {showInr && (inr.data
             ? <p className="muted small">1 USD = ₹{inr.data.rate.toFixed(2)}, ECB daily rate of {inr.data.date}. Assumes USDT ≈ USD.</p>
             : inr.error && <Note kind="warn">{inr.error.message}. Amounts are in USDT only.</Note>)}

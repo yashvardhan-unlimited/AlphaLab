@@ -1,7 +1,8 @@
 """Local web server for the control panel (PAPER TRADING ONLY). The React app in web/ is its only client.
 
 It reads the database and writes COMMANDS for the engine; it never changes a portfolio itself.
-It also starts the engine, as a separate process, and starts it again if it crashes. Closing the browser, or
+It also starts the engine, as a separate process, and starts it again if it crashes, and it keeps the connection to
+the AI model open (tunnel.py). Closing the browser, or
 stopping this server, has no effect on trading. To stop trading completely: python -m alphalab.engine --stop
 
 Run:  .venv\\Scripts\\python -m alphalab.web        then open http://127.0.0.1:8600
@@ -36,6 +37,7 @@ from alphalab.execution import Costs, buy_calc, holdings_value, liquidation_valu
 from alphalab.features import add_features
 from alphalab.risk import OrderRequest, RiskContext, check_order
 from alphalab.store import iso, utc_now
+from alphalab.tunnel import TunnelKeeper
 
 PORT = 8600
 DIST = ROOT / "web" / "dist"
@@ -89,6 +91,7 @@ class EngineKeeper:
 
 
 keeper = EngineKeeper()
+tunnel = TunnelKeeper()
 server: uvicorn.Server | None = None      # set by main()
 
 
@@ -180,6 +183,15 @@ def llm_state(conn, sid: int) -> dict | None:
     return {"calls": n, "failed": bad, "avg_ms": ms, "last_at": last, "model": model, "last_error": error}
 
 
+def ai_rounds(conn, sid: int) -> dict:
+    """Rounds in which AI agents asked the model, and rounds in which nobody got an answer (the AI was offline or busy)."""
+    rounds, missed, last = conn.execute(
+        "SELECT COUNT(*), COALESCE(SUM(answered = 0), 0), MAX(last) FROM (SELECT MAX(error IS NULL) AS answered, "
+        "MAX(CASE WHEN error IS NULL THEN started_at END) AS last FROM llm_calls "
+        "WHERE session_id=? AND prompt != '' AND participant != ? GROUP BY cycle_at)", (sid, news.NAME)).fetchone()
+    return {"rounds": rounds, "missed": missed, "last_answer": last}
+
+
 def agents_hidden(conn, session: dict) -> bool:
     """While Human is trading, the others' positions and decisions stay hidden until "Reveal" is pressed."""
     if session["status"] != "running" or HUMAN not in participants(conn, session["id"]):
@@ -246,7 +258,8 @@ def live():
     """Everything that changes every second: health, prices, session state, one account per participant."""
     with db() as conn:
         status, session = engine_status(conn), get_session(conn)
-        out = {"now": iso(utc_now()), "session": None, "accounts": [], "hidden": False, "engine": {
+        out = {"now": iso(utc_now()), "session": None, "accounts": [], "hidden": False,
+               "ai": {"online": tunnel.online, "message": tunnel.message}, "engine": {
             "alive": status["alive"], "state": status["state"], "problem": keeper.problem(), "age": status["age"],
             "clock_offset_ms": status["clock_offset_ms"], "blockers": status["blockers"], "quotes": status["quotes"]}}
         if session is None:
@@ -261,6 +274,7 @@ def live():
             out["accounts"].append({"name": name, "kind": p["kind"], "group": group_of(p), "version": p["version"], "status": p["status"],
                                     "stop_exempt": bool(p["stop_exempt"]), **a})
         out["hidden"], out["llm"] = hidden, llm_state(conn, session["id"])
+        out["ai"].update(cached((cfg().db_path, "ai_rounds", session["id"]), 10, lambda: ai_rounds(conn, session["id"])))
         out["session"] = {k: session[k] for k in ("id", "status", "paused", "started_at", "planned_end", "ended_at",
                                                   "decision_minutes")}
         return out
@@ -500,6 +514,7 @@ def quit_panel():
     with db() as conn:
         if ledger.load_engine_status(conn):
             ledger.add_command(conn, "stop_engine", {})
+    tunnel.close()
     if server:
         server.should_exit = True
     return {"ok": True}
@@ -559,6 +574,7 @@ def main() -> None:
           else "The trading engine is already running.")
     print("To stop trading completely: python -m alphalab.engine --stop")
     threading.Thread(target=keeper.watch, daemon=True).start()
+    threading.Thread(target=tunnel.watch, args=[lambda: cfg().llm], daemon=True).start()
     if not args.no_browser:
         threading.Timer(1.0, webbrowser.open, [url]).start()
     global server

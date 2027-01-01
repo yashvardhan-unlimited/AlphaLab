@@ -525,3 +525,26 @@ def test_a_turn_missed_while_the_computer_slept_is_made_up_for(rig):
         rig.quote_all(f"2026-12-24 {t}:00")
         rig.tick(f"2026-12-24 {t}:01")
     assert turns() == ["10:00", "14:20", "18:00"]
+
+
+def test_after_a_long_break_nothing_is_valued_until_every_held_coin_has_a_price(rig):
+    rig.start([HUMAN, "Hold BTC", "Mean reversion"])
+    for s in ("ETHUSDT", "SOLUSDT"):
+        rig.human("2026-12-24 10:01:00", symbol=s, side="BUY", amount_usdt=1000.0, stop_loss_pct=5.0)
+    rig.quote_all("2026-12-24 10:01:00.300")
+    rounds = "SELECT COUNT(*) FROM decisions WHERE participant='Mean reversion'"
+    before = rig.conn.execute(rounds).fetchone()
+    rig.clock.t = utc("2026-12-24 10:29:00")                    # off for half an hour; prices fell 10% meanwhile
+    rig.e = rig.new_engine()
+    low = {s: p * 0.9 for s, p in PRICES.items()}
+    for second in (1, 2):                                        # only ETH has a price: below its stop, and a round is due
+        rig.quote("ETHUSDT", low["ETHUSDT"] - 0.01, low["ETHUSDT"], f"2026-12-24 10:30:0{second}")
+        rig.tick(f"2026-12-24 10:30:0{second}.500")
+    assert rig.conn.execute(rounds).fetchone() == before
+    status, why = rig.human("2026-12-24 10:30:02.600", symbol="ETHUSDT", side="BUY", amount_usdt=10.0, stop_loss_pct=5.0)
+    assert status == "failed" and "price" in why
+    for second in (3, 4, 5):                                     # every coin has a price: stops (they sell on the next quote) and the round go ahead
+        rig.quote_all(f"2026-12-24 10:30:0{second}", move=0.9)
+        rig.tick(f"2026-12-24 10:30:0{second}.500")
+    assert {(f["symbol"], f["kind"]) for f in rig.fills(HUMAN) if f["side"] == "SELL"} == {("ETHUSDT", "stop"), ("SOLUSDT", "stop")}
+    assert rig.conn.execute(rounds).fetchone()[0] == before[0] + 1
