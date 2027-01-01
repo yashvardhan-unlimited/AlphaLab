@@ -10,6 +10,7 @@ Run:  .venv\\Scripts\\python -m alphalab.collect               runs until Ctrl+C
 import argparse
 import json
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 
 from alphalab import quality, store
@@ -82,12 +83,21 @@ class Collector:
 
     # ---------- REST: history and gaps ----------
 
-    def _fetch_and_save(self, symbol: str, interval: str, start: datetime, now: datetime) -> int:
-        try:
-            df = self.provider.fetch_bars(symbol, interval, start, now)
-        except Exception as e:
-            store.log_issue(self.conn, symbol, interval, "fetch_error", f"{start.isoformat()}: {e!r}")
-            store.log_health(self.conn, "rest_error", detail=f"{symbol} {interval}: {e!r}")
+    def _fetch_and_save(self, jobs: list[tuple]) -> int:
+        """Each job is (symbol, interval, start, end). Eight downloads at a time: meanwhile nobody reads the live prices,
+        and the exchange closes a connection that is not read for long. Saving stays in this thread."""
+        def fetch(job):
+            try:
+                return self.provider.fetch_bars(*job)
+            except Exception as e:
+                return e
+        with ThreadPoolExecutor(8) as pool:
+            return sum(self._save(*job, got) for job, got in zip(jobs, pool.map(fetch, jobs)))
+
+    def _save(self, symbol: str, interval: str, start: datetime, now: datetime, df) -> int:
+        if isinstance(df, Exception):
+            store.log_issue(self.conn, symbol, interval, "fetch_error", f"{start.isoformat()}: {df!r}")
+            store.log_health(self.conn, "rest_error", detail=f"{symbol} {interval}: {df!r}")
             return 0
         df, issues = quality.clean_bars(CAL, df, interval, now)
         for kind, detail in issues:
@@ -99,18 +109,19 @@ class Collector:
     def backfill(self) -> int:
         """Fetch everything since the last stored bar (or backfill_days on first start).
         Starts AT the last stored bar, so it is fetched again: a free consistency check."""
-        now, total = utc_now(), 0
+        now, jobs = utc_now(), []
         for symbol in self.cfg.symbols:
             for interval in self.cfg.intervals:
                 last = store.last_bar_start(self.conn, symbol, interval)
                 start = last or now - timedelta(days=self.cfg.hourly_days if interval == "1h" else self.cfg.backfill_days)
-                total += self._fetch_and_save(symbol, interval, start, now)
+                jobs.append((symbol, interval, start, now))
+        total = self._fetch_and_save(jobs)
         store.log_health(self.conn, "backfill", total)
         return total
 
     def repair_gaps(self, lookback: timedelta = timedelta(days=1)) -> int:
         """Find missing bars in the last day, try to fetch them, and log any that stay missing."""
-        now, repaired = utc_now(), 0
+        now, jobs = utc_now(), []
         grace = timedelta(seconds=30)  # a just-closed bar may still be on its way over the WebSocket
         for symbol in self.cfg.symbols:
             for interval in self.cfg.intervals:
@@ -119,9 +130,11 @@ class Collector:
                     continue
                 step = timedelta(minutes=MINUTES[interval])
                 # one request covers up to 1000 bars, so fetch the whole span from first to last gap
-                repaired += self._fetch_and_save(symbol, interval, gone[0], gone[-1] + step)
-                for t in self._missing(symbol, interval, now - lookback, now - grace):
-                    store.log_issue(self.conn, symbol, interval, "missing", f"{t.isoformat()} not available from exchange")
+                jobs.append((symbol, interval, gone[0], gone[-1] + step))
+        repaired = self._fetch_and_save(jobs)
+        for symbol, interval, *_ in jobs:
+            for t in self._missing(symbol, interval, now - lookback, now - grace):
+                store.log_issue(self.conn, symbol, interval, "missing", f"{t.isoformat()} not available from exchange")
         store.log_health(self.conn, "gap_check", repaired)
         return repaired
 

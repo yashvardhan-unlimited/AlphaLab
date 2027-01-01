@@ -1,5 +1,6 @@
 """Crypto data layer tests. No network: a fake exchange and a fake WebSocket stand in."""
 import json
+import time
 from datetime import date, datetime, timedelta
 
 import pandas as pd
@@ -232,3 +233,15 @@ def test_trading_blocked_when_data_or_clock_is_not_trustworthy(conn):
     assert c.trading_blocker("BTCUSDT", now) == "quote is 11.0s old"
     c.handle(ws_quote(uid=2), utc("2026-12-23 10:00:15"))        # 5 s old
     assert c.trading_blocker("BTCUSDT", now) is None
+
+
+def test_catching_up_is_quick_because_nobody_reads_prices_meanwhile(conn):
+    """One by one, 45 downloads took 25 s on the real exchange, which then closed the price connection."""
+    class Slow(FakeExchange):
+        def fetch_bars(self, *a):
+            time.sleep(0.05)
+            return super().fetch_bars(*a)
+    cfg = CFG
+    began = time.monotonic()
+    Collector(cfg, conn, Slow(), connect=lambda *a, **k: None).backfill()
+    assert time.monotonic() - began < 0.05 * len(cfg.symbols) * len(cfg.intervals) / 2
